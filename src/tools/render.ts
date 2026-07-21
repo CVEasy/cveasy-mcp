@@ -142,7 +142,7 @@ const TEMPLATE_GUIDE: Record<string, unknown> = {
     kpis: ["Total CVEs", "Critical", "SLA compliance", "Avg MTTR (days)"],
     sections: [
       { heading: "Executive Summary", emphasis: true, body: "3 short paragraphs: posture, what matters most, the ask." },
-      { heading: "Top Risks", table: { columns: ["CVE", "Title", "Severity", "CVSS", "Remedio", "Exploit"], badgeColumns: [2], monoColumns: [0] } },
+      { heading: "Top Risks", table: { columns: ["CVE", "Title", "Severity", "CVSS", "TRIS", "Exploit"], badgeColumns: [2], monoColumns: [0] } },
       { heading: "Priority Distribution", table: { columns: ["Band", "Count", "% Portfolio", "Avg days to remediate"], badgeColumns: [0] } },
       { heading: "Recommended Actions", bullets: ["action — owner-type — timeframe"] },
     ],
@@ -184,7 +184,7 @@ const TEMPLATE_GUIDE: Record<string, unknown> = {
     ],
   },
   findings: {
-    sections: [{ heading: "Findings", table: { columns: ["CVE", "Title", "Severity", "CVSS", "EPSS", "KEV", "Remedio"], badgeColumns: [2], monoColumns: [0] } }],
+    sections: [{ heading: "Findings", table: { columns: ["CVE", "Title", "Severity", "CVSS", "EPSS", "KEV", "TRIS"], badgeColumns: [2], monoColumns: [0] } }],
   },
   engagement: {
     note: "A customer-deliverable engagement briefing. Set top-level kpis for the headline metrics. Use tris_snapshot for the priority table (band column → badgeColumns) and detection coverage values.",

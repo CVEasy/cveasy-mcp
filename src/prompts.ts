@@ -25,7 +25,7 @@ const GROUNDING = `
 Grounding rules (non-negotiable):
 - Call the data tool(s) FIRST and base every number on the returned values. Never invent or round-trip figures from memory.
 - If a figure isn't in the data, say so plainly rather than guessing.
-- Quote CVE IDs, host names, CVSS/EPSS/Remedio scores, KEV status and counts exactly as returned.
+- Quote CVE IDs, host names, CVSS/EPSS/TRIS scores, KEV status and counts exactly as returned.
 - Prefer CONFIRMED_EXPLOITABLE / BAS-validated findings when ranking risk — proven beats theoretical.
 - Keep it audience-appropriate: no jargon the stated reader wouldn't use.`;
 
@@ -84,7 +84,7 @@ Steps:
    - Lead with where we stand vs. our own prior period and vs. our industry where the data supports it.
    - Name the few risks that could become board-level incidents, in plain business language and likely dollar/▽operational impact.
    - State what's being done, what's on track, and the one or two decisions you need from the board.
-3. ${args.tone === "engineering" ? "Engineering tone: cite CVE IDs, affected versions, and concrete patch/mitigation steps." : args.tone === "security" ? "Security tone: include TRIS/Remedio bands, KEV/EPSS signals, and MITRE framing." : "Board tone: zero jargon; translate every technical fact into business risk and cost."}
+3. ${args.tone === "engineering" ? "Engineering tone: cite CVE IDs, affected versions, and concrete patch/mitigation steps." : args.tone === "security" ? "Security tone: include TRIS bands, KEV/EPSS signals, and MITRE framing." : "Board tone: zero jargon; translate every technical fact into business risk and cost."}
 ${GROUNDING}
 
 ~350–500 words, ending with a short "Decisions requested" section.${RENDER_STEP}`,

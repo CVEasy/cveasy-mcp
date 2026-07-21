@@ -7,6 +7,13 @@ import { registerTool, jsonResult, toErrorResult } from "../util.js";
 
 const SEVERITIES = ["ALL", "critical", "high", "medium", "low"] as const;
 
+// The backend's browse/top-risk endpoints sort by the TRIS risk score under the
+// wire key "remedio". Map the user-facing "tris" sort onto that wire value.
+function toWireSort(sort: unknown): string {
+  const s = (sort as string) || "tris";
+  return s === "tris" ? "remedio" : s;
+}
+
 export function registerCveTools(server: McpServer, client: CveasyClient): void {
   registerTool(
     server,
@@ -14,14 +21,14 @@ export function registerCveTools(server: McpServer, client: CveasyClient): void 
     {
       title: "Search / browse CVEs",
       description:
-        "Search and filter the tracked CVE catalog. Supports keyword/product search, severity filter, and sorting by Remedio (TRIS) risk, EPSS, CVSS, or publish date. Returns enriched records (CVSS, EPSS, KEV, Remedio score, exploit signals).",
+        "Search and filter the tracked CVE catalog. Supports keyword/product search, severity filter, and sorting by TRIS risk, EPSS, CVSS, or publish date. Returns enriched records (CVSS, EPSS, KEV, TRIS score, exploit signals).",
       inputSchema: {
         q: z.string().optional().describe("Keyword, product name, CVE-ID, or GHSA-ID. Omit to browse all."),
         severity: z.enum(SEVERITIES).optional().describe("Severity filter (default ALL)."),
         sort: z
-          .enum(["remedio", "epss", "cvss", "published"])
+          .enum(["tris", "epss", "cvss", "published"])
           .optional()
-          .describe("Sort order (default remedio — highest risk first)."),
+          .describe("Sort order (default tris — highest risk first)."),
         limit: z.number().int().min(1).max(500).optional().describe("Max results (default 50)."),
         offset: z.number().int().min(0).optional().describe("Pagination offset."),
       },
@@ -32,7 +39,7 @@ export function registerCveTools(server: McpServer, client: CveasyClient): void 
         const data = await client.get("/api/cves/browse", {
           q: args.q,
           severity: args.severity ?? "ALL",
-          sort: args.sort ?? "remedio",
+          sort: toWireSort(args.sort),
           limit: args.limit ?? 50,
           offset: args.offset ?? 0,
         });
@@ -49,7 +56,7 @@ export function registerCveTools(server: McpServer, client: CveasyClient): void 
     {
       title: "Get CVE detail",
       description:
-        "Full enriched detail for one CVE: description, CVSS vector, EPSS, CISA KEV status, Remedio/TRIS score, exploit signals (public PoC, ransomware, wormable), affected products, and the stored remediation text.",
+        "Full enriched detail for one CVE: description, CVSS vector, EPSS, CISA KEV status, TRIS score, exploit signals (public PoC, ransomware, wormable), affected products, and the stored remediation text.",
       inputSchema: { id: z.string().describe("CVE ID, e.g. CVE-2024-3094.") },
       readOnly: true,
     },
@@ -68,13 +75,13 @@ export function registerCveTools(server: McpServer, client: CveasyClient): void 
     "cve_top_risk",
     {
       title: "Top-risk CVEs",
-      description: "The highest-risk CVEs by Remedio (TRIS) score. These are the 'fix-first' items that belong at the top of executive and roadmap reports.",
+      description: "The highest-risk CVEs by TRIS score. These are the 'fix-first' items that belong at the top of executive and roadmap reports.",
       inputSchema: { limit: z.number().int().min(1).max(100).optional().describe("How many (default 10).") },
       readOnly: true,
     },
     async (args) => {
       try {
-        return jsonResult(await client.get("/api/cves/top-risk", { limit: args.limit ?? 10 }), "Top-risk CVEs (by Remedio/TRIS).");
+        return jsonResult(await client.get("/api/cves/top-risk", { limit: args.limit ?? 10 }), "Top-risk CVEs (by TRIS).");
       } catch (err) {
         return toErrorResult(err);
       }

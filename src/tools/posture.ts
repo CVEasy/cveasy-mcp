@@ -52,7 +52,7 @@ export function registerPostureTools(server: McpServer, client: CveasyClient): v
     {
       title: "Risk metrics summary",
       description:
-        "The headline risk metrics used by executive/board reports: total/critical/high/medium/low counts, average Remedio (TRIS) score, SLA compliance rate, average time-to-remediate, and the priority-band distribution. This is the single best source of grounded numbers for narrative prose.",
+        "The headline risk metrics used by executive/board reports: total/critical/high/medium/low counts, average TRIS score, SLA compliance rate, average time-to-remediate, and the priority-band distribution. This is the single best source of grounded numbers for narrative prose.",
       readOnly: true,
     },
     async () => {

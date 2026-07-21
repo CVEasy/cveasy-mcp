@@ -6,7 +6,7 @@ Its purpose is to **refine report-making**. Today CVEasy fills report narrative 
 
 ```
 ┌────────────────────┐   stdio (JSON-RPC)   ┌──────────────────┐   HTTP :3001   ┌─────────────────────┐
-│ Claude Desktop /    │ ───────────────────▶ │ cveasy-mcp-server │ ─────────────▶ │ CVEasy AI backend   │
+│ Claude Desktop /    │ ───────────────────▶ │    cveasy-mcp     │ ─────────────▶ │ CVEasy AI backend   │
 │ Claude Code (LLM)   │ ◀─────────────────── │  (this package)   │ ◀───────────── │ (Hono, SQLite, AI)  │
 └────────────────────┘   tools/prompts/res   └──────────────────┘   /api/*        └─────────────────────┘
 ```
@@ -18,7 +18,7 @@ The server is a **thin client over the CVEasy REST API** — it never touches th
 ## Quick start
 
 ```bash
-cd mcp-server
+git clone https://github.com/CVEasy/cveasy-mcp && cd cveasy-mcp
 bun install
 bun run smoke      # spins up the server and exercises it against your live backend
 ```
@@ -60,7 +60,7 @@ Edit `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS):
   "mcpServers": {
     "cveasy": {
       "command": "/Users/<you>/.bun/bin/bun",
-      "args": ["run", "/absolute/path/to/cveasy-ai/mcp-server/src/index.ts"],
+      "args": ["run", "/absolute/path/to/cveasy-mcp/src/index.ts"],
       "env": { "CVEASY_BASE_URL": "http://127.0.0.1:3001" }
     }
   }
@@ -73,7 +73,7 @@ Use the **absolute path to `bun`** (`which bun`) — Claude Desktop doesn't inhe
 
 ```bash
 # from anywhere
-claude mcp add cveasy -- /Users/<you>/.bun/bin/bun run /absolute/path/to/cveasy-ai/mcp-server/src/index.ts
+claude mcp add cveasy -- /Users/<you>/.bun/bin/bun run /absolute/path/to/cveasy-mcp/src/index.ts
 ```
 
 Or commit a project-scoped `.mcp.json` so the team shares it:
@@ -83,7 +83,7 @@ Or commit a project-scoped `.mcp.json` so the team shares it:
   "mcpServers": {
     "cveasy": {
       "command": "bun",
-      "args": ["run", "mcp-server/src/index.ts"],
+      "args": ["run", "cveasy-mcp/src/index.ts"],
       "env": { "CVEASY_BASE_URL": "http://127.0.0.1:3001" }
     }
   }
@@ -145,9 +145,9 @@ Improving a template here improves every rendered report. To port the same look 
 ### CVEs
 | Tool | Purpose |
 |---|---|
-| `cve_search` | Search/browse + filter by severity, sort by Remedio/EPSS/CVSS/date. |
+| `cve_search` | Search/browse + filter by severity, sort by TRIS/EPSS/CVSS/date. |
 | `cve_get` | Full enriched detail for one CVE. |
-| `cve_top_risk` | Highest-risk CVEs by Remedio/TRIS. |
+| `cve_top_risk` | Highest-risk CVEs by TRIS. |
 | `cve_top_exploitable` | Most likely to be exploited (EPSS + KEV/PoC/ransomware). |
 | `cve_priority_board` | CVEs grouped into P0–P3 bands with SLAs. |
 | `cve_recent` | Most recently published/ingested CVEs. |
@@ -206,7 +206,7 @@ Improving a template here improves every rendered report. To port the same look 
 | `triage_update` / `triage_delete` | Update state/owner/notes, or remove. |
 | `risk_accept` / `risk_approve` | File / approve a risk acceptance. |
 | `business_context_set` | Attach asset-criticality / data-classification / impact to a CVE. |
-| `enrich_cve` / `enrich_batch` | Refresh EPSS/KEV/Remedio scoring. |
+| `enrich_cve` / `enrich_batch` | Refresh EPSS/KEV/TRIS scoring. |
 | `bas_scan_start` | Launch a BAS scan (target must be within an active authorization scope). |
 | `bas_validate_cve` | Targeted scan to confirm a CVE's exploitability. |
 

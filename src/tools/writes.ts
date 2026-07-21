@@ -224,7 +224,7 @@ export function registerWriteTools(server: McpServer, client: CveasyClient, cfg:
     "enrich_cve",
     {
       title: "Enrich one CVE",
-      description: "Run EPSS + CISA KEV + Remedio scoring enrichment for a single CVE so its risk numbers are fresh before reporting.",
+      description: "Run EPSS + CISA KEV + TRIS scoring enrichment for a single CVE so its risk numbers are fresh before reporting.",
       inputSchema: { id: z.string().describe("CVE ID.") },
       destructive: false,
     },
