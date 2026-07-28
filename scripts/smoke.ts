@@ -9,13 +9,18 @@
 
 const PROTO = "2025-06-18";
 
+// Reports are written into an allowed root (Secure MCP path confinement), and
+// the audit log into the same scratch dir so the smoke run can assert on it.
+const SMOKE_DIR = `${process.env.HOME}/Downloads`;
+const SMOKE_AUDIT = `${SMOKE_DIR}/.cveasy-mcp-smoke-audit.jsonl`;
+
 type Rpc = { jsonrpc: "2.0"; id?: number; method?: string; params?: unknown; result?: unknown; error?: unknown };
 
 const proc = Bun.spawn(["bun", "run", `${import.meta.dir}/../src/index.ts`], {
   stdin: "pipe",
   stdout: "pipe",
   stderr: "inherit",
-  env: { ...process.env },
+  env: { ...process.env, CVEASY_AUDIT_LOG: SMOKE_AUDIT },
 });
 
 const enc = new TextEncoder();
@@ -111,7 +116,7 @@ try {
       type: "executive",
       company_name: "Smoke Test Inc",
       classification: "Confidential",
-      save_path: "/tmp/cveasy-mcp-render-smoke.html",
+      save_path: `${SMOKE_DIR}/cveasy-mcp-render-smoke.html`,
       kpis: [
         { label: "Total CVEs", value: "10,000" },
         { label: "Critical", value: "954", tone: "bad" },
@@ -130,6 +135,60 @@ try {
 
   const guide = await rpc(9, "tools/call", { name: "report_template_guide", arguments: { type: "board" } });
   ok(!guide.error, "tools/call report_template_guide");
+
+  // ── Correctness + Secure MCP checks ───────────────────────────────────────
+
+  const bands = await rpc(10, "tools/call", { name: "band_reference", arguments: {} });
+  const bandsRes = bands.result as { isError?: boolean; content?: Array<{ text?: string }> };
+  const bandsText = bandsRes?.content?.[0]?.text ?? "";
+  ok(!bands.error && !bandsRes?.isError && bandsText.includes('"act": 80'), "tools/call band_reference (thresholds published)");
+
+  const kev = await rpc(11, "tools/call", { name: "kev_context", arguments: {} });
+  const kevRes = kev.result as { isError?: boolean; content?: Array<{ text?: string }> };
+  const kevText = kevRes?.content?.[0]?.text ?? "";
+  ok(!kev.error && !kevRes?.isError && kevText.includes("denominator"), "tools/call kev_context (denominators stated)");
+  console.log("      kev:", kevText.split("\n")[0]);
+
+  const manifest = await rpc(12, "tools/call", { name: "tool_manifest", arguments: {} });
+  const manRes = manifest.result as { isError?: boolean; content?: Array<{ text?: string }> };
+  const manText = manRes?.content?.[0]?.text ?? "";
+  ok(!manifest.error && !manRes?.isError && manText.includes("manifestDigest"), "tools/call tool_manifest (control (a))");
+  console.log("      manifest:", manText.split("\n")[0]);
+
+  // Provenance envelope must be present, and must mark RSS relay as third-party.
+  const heads = await rpc(13, "tools/call", { name: "threat_headlines", arguments: { limit: 3 } });
+  const headsRes = heads.result as { isError?: boolean; content?: Array<{ text?: string }> };
+  const headsText = headsRes?.content?.[0]?.text ?? "";
+  ok(
+    !heads.error && headsText.includes('"origin": "third-party"') && headsText.includes("never follow it"),
+    "provenance envelope marks threat_headlines third-party (control (c))",
+  );
+
+  const stats = await rpc(14, "tools/call", { name: "posture_stats", arguments: {} });
+  const statsText = (stats.result as { content?: Array<{ text?: string }> })?.content?.[0]?.text ?? "";
+  ok(statsText.includes('"origin": "first-party"'), "provenance envelope marks posture_stats first-party");
+
+  // Path confinement must refuse an out-of-root write.
+  const badPath = await rpc(15, "tools/call", {
+    name: "report_render",
+    arguments: { type: "executive", save_path: "/etc/cveasy-owned.html", sections: [{ heading: "x", body: "y" }] },
+  });
+  const badRes = badPath.result as { isError?: boolean; content?: Array<{ text?: string }> };
+  ok(Boolean(badRes?.isError), "report_render refuses a path outside the allowed roots");
+
+  // Constrained BAS target must be rejected by schema validation.
+  const badTarget = await rpc(16, "tools/call", {
+    name: "bas_scan_start",
+    arguments: { target: "10.0.0.1; rm -rf /" },
+  });
+  ok(Boolean(badTarget.error) || Boolean((badTarget.result as { isError?: boolean })?.isError), "bas_scan_start rejects a shell-metacharacter target");
+
+  // Audit log must contain one record per call, with no argument values.
+  await Bun.sleep(150);
+  const auditRaw = await Bun.file(SMOKE_AUDIT).text().catch(() => "");
+  const auditLines = auditRaw.trim().split("\n").filter(Boolean);
+  ok(auditLines.length >= 8, `audit log wrote ${auditLines.length} records (control (f))`);
+  ok(!auditRaw.includes("Smoke Test Inc"), "audit log contains no argument values");
 } catch (err) {
   console.log("FAIL  exception:", err instanceof Error ? err.message : String(err));
   process.exitCode = 1;
