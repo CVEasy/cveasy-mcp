@@ -13,6 +13,8 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CveasyClient } from "../client.js";
 import type { CveasyConfig } from "../config.js";
 import { registerTool, jsonResult, toErrorResult, failResult } from "../util.js";
+import { targetSchema } from "../validators.js";
+import { FIRST_PARTY } from "../provenance.js";
 
 const AUTH_LEVELS = ["low_impact", "medium_impact", "high_impact"] as const;
 const TRIAGE_STATES = ["new", "triaged", "assigned", "mitigating", "resolved", "dismissed"] as const;
@@ -34,6 +36,7 @@ export function registerWriteTools(server: McpServer, client: CveasyClient, cfg:
         notes: z.string().optional(),
       },
       destructive: false,
+    provenance: FIRST_PARTY,
     },
     async (args) => {
       try {
@@ -68,6 +71,8 @@ export function registerWriteTools(server: McpServer, client: CveasyClient, cfg:
         dismissedReason: z.string().optional().describe("Required-ish when state=dismissed: why it's being dismissed."),
       },
       destructive: true,
+
+    provenance: FIRST_PARTY,
     },
     async (args) => {
       try {
@@ -91,6 +96,8 @@ export function registerWriteTools(server: McpServer, client: CveasyClient, cfg:
       description: "Add many CVEs to triage at once (INSERT OR IGNORE). Useful after deciding a report's 'fix these now' list.",
       inputSchema: { cveIds: z.array(z.string()).min(1).describe("List of CVE IDs.") },
       destructive: false,
+
+    provenance: FIRST_PARTY,
     },
     async (args) => {
       try {
@@ -110,6 +117,8 @@ export function registerWriteTools(server: McpServer, client: CveasyClient, cfg:
       description: "Remove a triage item by id.",
       inputSchema: { id: z.number().int().describe("Numeric triage item id.") },
       destructive: true,
+
+    provenance: FIRST_PARTY,
     },
     async (args) => {
       try {
@@ -136,6 +145,7 @@ export function registerWriteTools(server: McpServer, client: CveasyClient, cfg:
         expiryDate: z.string().optional().describe("Optional expiry (ISO date) — when acceptance lapses."),
       },
       destructive: false,
+    provenance: FIRST_PARTY,
     },
     async (args) => {
       try {
@@ -166,6 +176,8 @@ export function registerWriteTools(server: McpServer, client: CveasyClient, cfg:
         approvedBy: z.string().optional().describe("Who is approving (default 'reviewer')."),
       },
       destructive: true,
+
+    provenance: FIRST_PARTY,
     },
     async (args) => {
       try {
@@ -200,6 +212,7 @@ export function registerWriteTools(server: McpServer, client: CveasyClient, cfg:
         overrideReason: z.string().optional().describe("Required when overridePriority is set."),
       },
       destructive: false,
+    provenance: FIRST_PARTY,
     },
     async (args) => {
       try {
@@ -227,6 +240,7 @@ export function registerWriteTools(server: McpServer, client: CveasyClient, cfg:
       description: "Run EPSS + CISA KEV + TRIS scoring enrichment for a single CVE so its risk numbers are fresh before reporting.",
       inputSchema: { id: z.string().describe("CVE ID.") },
       destructive: false,
+    provenance: FIRST_PARTY,
     },
     async (args) => {
       try {
@@ -245,6 +259,8 @@ export function registerWriteTools(server: McpServer, client: CveasyClient, cfg:
       title: "Enrich all un-enriched CVEs",
       description: "Enrich every CVE that hasn't been scored yet. May take a while on a large catalog.",
       destructive: false,
+
+    provenance: FIRST_PARTY,
     },
     async () => {
       try {
@@ -283,6 +299,7 @@ export function registerWriteTools(server: McpServer, client: CveasyClient, cfg:
         csv: z.string().optional().describe("Raw CSV with header: title,severity,cve,hostname,ip,port,cvss"),
       },
       destructive: false,
+    provenance: FIRST_PARTY,
     },
     async (args) => {
       try {
@@ -330,12 +347,13 @@ export function registerWriteTools(server: McpServer, client: CveasyClient, cfg:
         description:
           "Launch a breach & attack-simulation scan against a target. The target MUST be covered by an active BAS authorization (scope) or the backend returns 403. Returns the scan id — poll bas_scan_get for progress. Powerful: this actively probes a system.",
         inputSchema: {
-          target: z.string().describe("Hostname, IP, or CIDR to scan (must be within an active authorization scope)."),
+          target: targetSchema.describe("Hostname, IPv4/IPv6 address, or CIDR to scan. Must be within an active BAS authorization scope on the backend, and must be a bare network location - no scheme, path, list, or shell metacharacters."),
           authLevel: z.enum(AUTH_LEVELS).optional().describe("Impact level (default low_impact)."),
           modules: z.array(z.string()).optional().describe("Specific BAS modules to run (default: all applicable)."),
           dryRun: z.boolean().optional().describe("Simulate without sending payloads."),
         },
         destructive: true,
+      provenance: FIRST_PARTY,
       },
       async (args) => {
         try {
@@ -359,10 +377,12 @@ export function registerWriteTools(server: McpServer, client: CveasyClient, cfg:
           "Run a targeted BAS scan to confirm whether a specific CVE is actually exploitable on a target (drives the CONFIRMED_EXPLOITABLE verdict). Target must be within an active authorization scope. Returns a scan id to poll.",
         inputSchema: {
           cveId: z.string().describe("CVE ID to validate."),
-          target: z.string().describe("Host/IP to validate against (must be authorized)."),
+          target: targetSchema.describe("Host, IPv4/IPv6 address, or CIDR to validate against. Must be within an active BAS authorization scope, and must be a bare network location."),
           authLevel: z.enum(AUTH_LEVELS).optional().describe("Impact level (default low_impact)."),
         },
         destructive: true,
+
+      provenance: FIRST_PARTY,
       },
       async (args) => {
         try {

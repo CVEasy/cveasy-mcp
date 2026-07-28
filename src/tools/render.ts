@@ -12,8 +12,10 @@ import { writeFile, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CveasyConfig } from "../config.js";
+import { checkPathWithinRoots } from "../validators.js";
 import { registerTool, jsonResult, failResult } from "../util.js";
 import { renderReport, type ReportModel, type Section, type Kpi } from "../template/render.js";
+import { FIRST_PARTY } from "../provenance.js";
 
 const RENDER_TYPES = ["executive", "board", "roadmap", "attack-simulation", "patch-compliance", "findings", "engagement", "custom"] as const;
 
@@ -72,6 +74,7 @@ export function registerRenderTools(server: McpServer, cfg: CveasyConfig): void 
         return_inline: z.boolean().optional().describe("Also return the HTML inline (capped). Default false."),
       },
       readOnly: false,
+    provenance: FIRST_PARTY,
     },
     async (args) => {
       try {
@@ -96,6 +99,9 @@ export function registerRenderTools(server: McpServer, cfg: CveasyConfig): void 
 
         const html = renderReport(model);
         const savePath = (args.save_path as string) || `${cfg.reportDir}/cveasy-${type}-report-${todayStamp()}.html`;
+        // Rendered deliverables carry client findings. Confine where they land.
+        const pathCheck = checkPathWithinRoots(savePath, cfg.allowedPathRoots);
+        if (!pathCheck.ok) return failResult(`Refusing to write the report there: ${pathCheck.reason}`);
         await mkdir(dirname(savePath), { recursive: true });
         await writeFile(savePath, html, "utf8");
 
@@ -128,6 +134,7 @@ export function registerRenderTools(server: McpServer, cfg: CveasyConfig): void 
       description: "Return the recommended section skeleton for each report type — the headings/tables/KPIs report_render expects. Call this if unsure how to structure a report before writing it.",
       readOnly: true,
       inputSchema: { type: z.enum(RENDER_TYPES).optional().describe("Limit to one type; omit for all.") },
+    provenance: FIRST_PARTY,
     },
     async (args) => {
       const wanted = args.type as string | undefined;

@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CveasyClient } from "../client.js";
 import { registerTool, jsonResult, toErrorResult } from "../util.js";
+import { FIRST_PARTY } from "../provenance.js";
 
 export function registerPostureTools(server: McpServer, client: CveasyClient): void {
   registerTool(
@@ -14,6 +15,7 @@ export function registerPostureTools(server: McpServer, client: CveasyClient): v
       description:
         "Check that the CVEasy backend is reachable and report the AI engine, Ollama, and BASzy service status. Call this first if other tools fail.",
       readOnly: true,
+    provenance: FIRST_PARTY,
     },
     async () => {
       try {
@@ -36,6 +38,8 @@ export function registerPostureTools(server: McpServer, client: CveasyClient): v
       description:
         "Top-level counts across the whole install: total CVEs tracked, assets in inventory, BAS scans run, etc. Good for a quick 'how big is this environment' read.",
       readOnly: true,
+
+    provenance: FIRST_PARTY,
     },
     async () => {
       try {
@@ -54,6 +58,8 @@ export function registerPostureTools(server: McpServer, client: CveasyClient): v
       description:
         "The headline risk metrics used by executive/board reports: total/critical/high/medium/low counts, average TRIS score, SLA compliance rate, average time-to-remediate, and the priority-band distribution. This is the single best source of grounded numbers for narrative prose.",
       readOnly: true,
+
+    provenance: FIRST_PARTY,
     },
     async () => {
       try {
@@ -71,6 +77,8 @@ export function registerPostureTools(server: McpServer, client: CveasyClient): v
       title: "Dashboard metrics",
       description: "The full dashboard metric bundle (KPIs, trends, band breakdowns) as shown on the CVEasy Command Center.",
       readOnly: true,
+
+    provenance: FIRST_PARTY,
     },
     async () => {
       try {
@@ -88,6 +96,8 @@ export function registerPostureTools(server: McpServer, client: CveasyClient): v
       title: "Remediation burndown",
       description: "Remediation burndown / velocity over time — how the open-vulnerability backlog is trending. Useful for 'are we getting better?' narrative claims.",
       readOnly: true,
+
+    provenance: FIRST_PARTY,
     },
     async () => {
       try {
@@ -108,6 +118,8 @@ export function registerPostureTools(server: McpServer, client: CveasyClient): v
         framework: z.string().describe("Framework slug, e.g. 'pci-dss', 'hipaa', 'nist-csf', 'soc2', 'iso27001'."),
       },
       readOnly: true,
+
+    provenance: FIRST_PARTY,
     },
     async (args) => {
       try {
