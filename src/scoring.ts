@@ -120,7 +120,12 @@ export const BAND_CROSSWALK = {
 } as const;
 
 /** Which score path a payload treats as authoritative. */
-export type ScoreAuthority = "unresolved" | "catalog" | "engine-base" | "engine-enterprise";
+export type ScoreAuthority =
+  | "unresolved"
+  | "contextualized"
+  | "catalog"
+  | "engine-base"
+  | "engine-enterprise";
 
 /**
  * Human-readable statement of the authority setting, embedded in payloads so a
@@ -128,6 +133,8 @@ export type ScoreAuthority = "unresolved" | "catalog" | "engine-base" | "engine-
  */
 export function authorityNote(authority: ScoreAuthority): string {
   switch (authority) {
+    case "contextualized":
+      return "AUTHORITATIVE: the tenant-scoped contextualized TRIS (trisContextualizedScore_0to100), computed per finding (asset x CVE) over this workspace's own canonical_assets and scanner_findings. This is the only score path that reflects the client's actual environment, and it is the number a client deliverable must cite. Read it with `findings_prioritized`, or with `priority_set` given a `tenant`.";
     case "catalog":
       return "Configured authority: the CATALOG score (trisCatalogScore_0to100) is the number to cite. Set via CVEASY_TRIS_AUTHORITY.";
     case "engine-base":
@@ -135,7 +142,7 @@ export function authorityNote(authority: ScoreAuthority): string {
     case "engine-enterprise":
       return "Configured authority: the ENGINE ENTERPRISE score (trisEngineEnterpriseScore_0to100) is the number to cite. Set via CVEASY_TRIS_AUTHORITY.";
     default:
-      return "UNRESOLVED: this install has not declared which TRIS score path is authoritative, and the catalog and engine paths can disagree materially on the same CVE. Do not present a single unqualified 'TRIS score' in a client deliverable until this is set (CVEASY_TRIS_AUTHORITY=catalog|engine-base|engine-enterprise). Report the score you used by its full field name.";
+      return "UNRESOLVED because no workspace is in scope. NONE of the scores in this payload is defensible in a client deliverable: the catalog score is a single global value per CVE for the entire install with no asset or environment inputs, and the engine views hardcode a single medium-criticality asset. The authoritative number is the tenant-scoped contextualized TRIS - call `findings_prioritized` with a `tenant`, or pass `tenant` to `priority_set`. Use `tenant_list` to find the workspace slug. If you report anything from this payload anyway, name the exact field and state that it is not environment-contextualized.";
   }
 }
 

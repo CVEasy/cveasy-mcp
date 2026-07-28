@@ -49,7 +49,14 @@ export interface CveasyConfig {
   allowWrites: boolean;
   /** When false, tools that can start BAS scans / exploit validation are blocked. */
   allowScans: boolean;
-  /** Which TRIS score path this install treats as authoritative. */
+  /** Default MSSP workspace slug sent as X-Tenant-Id. */
+  tenant?: string;
+  /**
+   * Explicit override for which TRIS score path is authoritative. Normally
+   * left unset: the authority is derived from whether a workspace is in scope,
+   * because only the tenant-scoped contextualized path reflects a real client
+   * environment. See resolveAuthority().
+   */
   trisAuthority: ScoreAuthority;
   /** Path for the JSONL tool-call audit log. Undefined = stderr. */
   auditLogPath?: string;
@@ -73,8 +80,26 @@ function parseList(raw: string | undefined): string[] {
 
 function parseAuthority(raw: string | undefined): ScoreAuthority {
   const v = (raw ?? "").trim().toLowerCase();
-  if (v === "catalog" || v === "engine-base" || v === "engine-enterprise") return v;
+  if (v === "contextualized" || v === "catalog" || v === "engine-base" || v === "engine-enterprise") return v;
   return "unresolved";
+}
+
+/**
+ * Decide which score path is authoritative for a given call.
+ *
+ * The rule is not configurable guesswork: the tenant-scoped contextualized
+ * TRIS is the only path computed over a client's actual assets, so whenever a
+ * workspace is in scope it IS the authority. Without a workspace there is no
+ * client environment to be authoritative about, and the answer is "unresolved"
+ * rather than a fallback to the global catalog column — that column is one
+ * value per CVE for the whole install and describes no client at all.
+ *
+ * An explicit CVEASY_TRIS_AUTHORITY still wins, for installs that have a
+ * reason to override.
+ */
+export function resolveAuthority(cfg: CveasyConfig, tenantInScope: string | undefined): ScoreAuthority {
+  if (cfg.trisAuthority !== "unresolved") return cfg.trisAuthority;
+  return tenantInScope ? "contextualized" : "unresolved";
 }
 
 function parsePinMode(raw: string | undefined): PinMode {
@@ -130,6 +155,7 @@ export function loadConfig(): CveasyConfig {
     // read-only deployment via env (CVEASY_ALLOW_WRITES=0 / CVEASY_ALLOW_SCANS=0).
     allowWrites: envFlag("CVEASY_ALLOW_WRITES", true),
     allowScans: envFlag("CVEASY_ALLOW_SCANS", true),
+    tenant: process.env.CVEASY_TENANT || undefined,
     trisAuthority: parseAuthority(process.env.CVEASY_TRIS_AUTHORITY),
     auditLogPath: process.env.CVEASY_AUDIT_LOG || undefined,
     pinnedManifest: process.env.CVEASY_PINNED_MANIFEST || undefined,

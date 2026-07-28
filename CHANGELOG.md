@@ -7,6 +7,62 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Fixed — the client-facing score was not exposed at all
+
+**The biggest finding in this PR.** There are three TRIS score paths, and the
+two this server exposed were both wrong for client reporting.
+
+- `cves.remedio_score` (the "catalog" path) is a **global** per-CVE column with
+  no `tenant_id` — one row per CVE for the whole install, identical for every
+  client. Its formula takes CVSS + EPSS + KEV + recency + attacker signals and
+  **zero asset or environment inputs**. It saturates at `Math.min(95, ...)`, so
+  KEV plus a high EPSS pins unrelated CVEs to exactly 95. It is `NULL` wherever
+  enrichment could not score a CVE, and those rows silently vanish from any
+  ranking sorted by it.
+- `GET /api/tris/:id` (the "engine" path) is dead code in the UI, hardcodes
+  criticality `medium` and a single asset, and carries a live defect: its
+  `affectedCount` / `totalAssets` fallback is guarded by `if (affectedCount === 0)`
+  against variables initialized to `1`, so the canonical-asset lookup can never
+  run.
+- The authoritative number is the **tenant-scoped contextualized TRIS**,
+  computed per finding (asset × CVE) over the workspace's own
+  `canonical_assets` and `scanner_findings`. No NULLs on this path.
+
+Measured live on one workspace: the global column reported **3 ACT with 3 CVEs
+missing entirely**; contextualized, the truth was **0 ACT**. Every CVE scored
+lower once the real environment was considered. Separately, seeding
+`priority_set` from the global top-risk list returned five cap-pinned CVEs
+**none of which existed in the workspace being reported on**.
+
+Added:
+
+- `findings_prioritized` — the authoritative path, with an explicit `tenant`,
+  returning per-finding contextualized scores, a band tally, and a per-host
+  rollup derived from the same rows so the two cannot disagree. An empty
+  workspace returns `status: "no-data"` with explicit guidance **not** to
+  substitute the global score.
+- `tenant_list` — workspaces with both identifiers, marking the slug as the
+  value to pass.
+- `priority_set` gains `tenant`, attaching `trisContextualizedScore_0to100` per
+  row plus a `notPresentInWorkspace` list and a divergence caveat.
+- `scoreAuthority` is now resolved per call: `contextualized` when a workspace
+  is in scope, `unresolved` otherwise. **It never falls back to catalog.**
+- `CVEASY_TENANT` sets a default workspace; `CveasyClient.getForTenant` sends
+  `X-Tenant-Id`.
+
+Documented as product issues for the app team:
+
+- **The CVE detail dial in the CVEasy UI renders the GLOBAL score** and is
+  byte-identical across tenants, contradicting the per-workspace findings
+  column in the same application. Every payload on the contextualized path
+  carries a caveat telling report authors not to cite it.
+- **`canonical_assets.tenant_id` and `scanner_findings.tenant_id` store the
+  workspace SLUG, never the `tenants.id` UUID.** Requests through this server
+  are safe either way because the tenant middleware resolves both and scopes on
+  the slug, but any direct query keyed on the UUID returns zero rows — which
+  looks exactly like a client with no data, and is how an agent talks itself
+  into falling back to the global column.
+
 ### Fixed — scoring correctness
 
 These were corrupting reports built on this server. Each is covered by a

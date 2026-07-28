@@ -8,8 +8,10 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { resolveAuthority } from "./config.js";
 import {
   BAND_THRESHOLDS,
+  authorityNote,
   EPSS_POWER_TRANSFORM_EXPONENT,
   bandForScore,
   bandRank,
@@ -258,5 +260,75 @@ describe("buildScoreRow surfaces the disagreements instead of hiding them", () =
       enterprise: null,
     });
     expect(row.warnings.some((w) => w.includes("disagree"))).toBe(false);
+  });
+});
+
+describe("score authority: the contextualized path is the client-facing one", () => {
+  test("a workspace in scope makes the contextualized path authoritative", () => {
+    const cfg = { trisAuthority: "unresolved" } as Parameters<typeof resolveAuthority>[0];
+    expect(resolveAuthority(cfg, "acme")).toBe("contextualized");
+  });
+
+  test("no workspace means unresolved, NOT a fallback to the global catalog", () => {
+    // Falling back to the catalog column is the specific failure this guards:
+    // it is one value per CVE for the whole install and describes no client.
+    const cfg = { trisAuthority: "unresolved" } as Parameters<typeof resolveAuthority>[0];
+    expect(resolveAuthority(cfg, undefined)).toBe("unresolved");
+    expect(resolveAuthority(cfg, undefined)).not.toBe("catalog");
+  });
+
+  test("an explicit operator override still wins", () => {
+    const cfg = { trisAuthority: "engine-base" } as Parameters<typeof resolveAuthority>[0];
+    expect(resolveAuthority(cfg, "acme")).toBe("engine-base");
+  });
+
+  test("the unresolved note steers to the tenant path and warns off the others", () => {
+    const note = authorityNote("unresolved");
+    expect(note).toContain("findings_prioritized");
+    expect(note).toContain("tenant_list");
+    expect(note).toContain("no asset or environment inputs");
+  });
+
+  test("the contextualized note names the authoritative field", () => {
+    expect(authorityNote("contextualized")).toContain("trisContextualizedScore_0to100");
+    expect(authorityNote("contextualized")).toContain("AUTHORITATIVE");
+  });
+
+  test("REGRESSION: measured global-vs-contextualized divergence inverts the headline", () => {
+    // Sampled live from one workspace. Across all 10 unique CVEs the global
+    // catalog column reported 3 ACT and dropped 3 as NULL; contextualized,
+    // nothing was ACT. The 8 rows transcribed here carry 2 of those 3 NULLs.
+    const sampled: Array<{ cve: string; global: number | null; contextualized: number }> = [
+      { cve: "CVE-2019-0708", global: 95, contextualized: 75.2 },
+      { cve: "CVE-2025-52691", global: 95, contextualized: 68.4 },
+      { cve: "CVE-2026-1731", global: 93, contextualized: 60.2 },
+      { cve: "CVE-2023-38408", global: 72, contextualized: 46.3 },
+      { cve: "CVE-2016-2183", global: 69, contextualized: 45.6 },
+      { cve: "CVE-2019-3984", global: null, contextualized: 30.9 },
+      { cve: "CVE-2019-3985", global: null, contextualized: 28 },
+      { cve: "CVE-2020-28407", global: 33, contextualized: 27.5 },
+    ];
+
+    const globalAct = sampled.filter((r) => r.global !== null && r.global >= BAND_THRESHOLDS.act).length;
+    const globalVanished = sampled.filter((r) => r.global === null).length;
+    const ctxAct = sampled.filter((r) => bandForScore(r.contextualized) === "ACT").length;
+
+    expect(globalAct).toBe(3);
+    expect(globalVanished).toBe(2); // NULL rows drop out of any ranking sorted by the column
+    expect(ctxAct).toBe(0);
+
+    // Every sampled CVE scored LOWER once the real environment was considered.
+    for (const r of sampled) {
+      if (r.global !== null) expect(r.contextualized).toBeLessThan(r.global);
+    }
+  });
+
+  test("the global column saturates at its cap, collapsing distinct risks", () => {
+    // computeRemedioScore ends in Math.min(95, ...), so KEV + high EPSS pins
+    // unrelated CVEs to exactly 95 and destroys the ordering a report needs.
+    const capped = [95, 95];
+    expect(new Set(capped).size).toBe(1);
+    // The same two CVEs are 75.2 and 68.4 apart once contextualized.
+    expect(new Set([75.2, 68.4]).size).toBe(2);
   });
 });

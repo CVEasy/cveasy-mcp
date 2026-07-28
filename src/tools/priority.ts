@@ -11,13 +11,15 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CveasyClient } from "../client.js";
-import type { CveasyConfig } from "../config.js";
+import { resolveAuthority, type CveasyConfig } from "../config.js";
 import { registerTool, jsonResult, toErrorResult } from "../util.js";
 import { FIRST_PARTY, SOURCE, mixed } from "../provenance.js";
+import { UI_DIAL_CAVEAT, type UnifiedFinding } from "./tenancy.js";
 import {
   BAND_THRESHOLDS,
   SCORE_UNITS_LEGEND,
   authorityNote,
+  bandForScore,
   bandRank,
   buildScoreRow,
   type CveRecordFacts,
@@ -64,12 +66,20 @@ export function registerPriorityTools(server: McpServer, client: CveasyClient, c
     {
       title: "Paired priority set (CVSS + EPSS + all TRIS score paths, one call)",
       description:
-        "The ranked working set for a deliverable, with every number a chart needs PAIRED on the same row and named for its unit: cvssBase_0to10, epssProbability_0to1, epssPercentile_0to1, trisCatalogScore_0to100, trisEngineBaseScore_0to100, trisEngineEnterpriseScore_0to100, the deltas between them, the action band, and measured-vs-imputed layer counts. Replaces the old pattern of calling cve_top_risk and then cve_tris_score per CVE and reconciling by hand — which produced two different numbers both labelled 'TRIS'. Seed the set from the top-risk list, the priority board, or an explicit CVE list.",
+        "The ranked working set for a deliverable, with every number a chart needs PAIRED on the same row and named for its unit: cvssBase_0to10, epssProbability_0to1, epssPercentile_0to1, trisCatalogScore_0to100, trisEngineBaseScore_0to100, trisEngineEnterpriseScore_0to100, the deltas between them, the action band, and measured-vs-imputed layer counts. Replaces the old pattern of calling cve_top_risk then cve_tris_score per CVE and reconciling by hand — which produced two different numbers both labelled 'TRIS'. PASS `tenant` to also attach trisContextualizedScore_0to100, the only score path computed over the client's real assets and the only one defensible in a deliverable; without it this tool reports non-contextualized scores and says so. Seed from the top-risk list, the priority board, or an explicit CVE list.",
       inputSchema: {
         source: z
           .enum(["top-risk", "top-exploitable", "priority-board", "explicit"])
           .optional()
           .describe("Where to seed the set from (default top-risk). Use 'explicit' with cveIds."),
+        tenant: z
+          .string()
+          .min(1)
+          .max(128)
+          .optional()
+          .describe(
+            "Workspace slug. When supplied, each row also carries the AUTHORITATIVE tenant-scoped contextualized TRIS for that CVE in that workspace, and the payload's scoreAuthority becomes 'contextualized'. Without it no score here is defensible in a client deliverable.",
+          ),
         cveIds: z.array(z.string()).max(200).optional().describe("Required when source='explicit'."),
         limit: z.number().int().min(1).max(100).optional().describe("How many CVEs to score (default 15). Each costs up to 3 backend calls."),
         engineMode: z
@@ -88,6 +98,26 @@ export function registerPriorityTools(server: McpServer, client: CveasyClient, c
         const source = (args.source as string) ?? "top-risk";
         const limit = (args.limit as number) ?? 15;
         const engineMode = (args.engineMode as string) ?? "both";
+        const tenant = (args.tenant as string | undefined) ?? cfg.tenant;
+        const authority = resolveAuthority(cfg, tenant);
+
+        // The authoritative path. Pulled once for the whole workspace and
+        // indexed by CVE, rather than per-CVE, because it is one query.
+        const contextualized = new Map<string, { score: number; findings: number; hosts: string[] }>();
+        if (tenant) {
+          const res = await client
+            .getForTenant<{ findings?: UnifiedFinding[] }>("/api/tris-prioritize/findings", tenant, { limit: 2000 })
+            .catch(() => null);
+          for (const f of res?.findings ?? []) {
+            if (!f.cveId) continue;
+            const cur = contextualized.get(f.cveId) ?? { score: 0, findings: 0, hosts: [] };
+            cur.score = Math.max(cur.score, f.trisScore);
+            cur.findings++;
+            const h = f.hostname || f.ip;
+            if (h && !cur.hosts.includes(h)) cur.hosts.push(h);
+            contextualized.set(f.cveId, cur);
+          }
+        }
 
         // ── Seed the set ────────────────────────────────────────────────────
         let seeds: string[] = [];
@@ -156,8 +186,29 @@ export function registerPriorityTools(server: McpServer, client: CveasyClient, c
           );
         });
 
+        // Attach the authoritative score where the workspace has a finding for it.
+        const enriched = rows.map((r) => {
+          const ctx = contextualized.get(r.cve);
+          return {
+            ...r,
+            trisContextualizedScore_0to100: ctx ? Math.round(ctx.score * 10) / 10 : null,
+            contextualizedBand: ctx ? bandForScore(ctx.score) : null,
+            findingsInWorkspace: ctx ? ctx.findings : tenant ? 0 : null,
+            affectedHostsInWorkspace: ctx ? ctx.hosts : null,
+            contextualizedStatus: !tenant
+              ? "no-workspace-in-scope"
+              : ctx
+                ? "scored"
+                : "not-present-in-this-workspace",
+          };
+        });
+
         const bandTally = { ACT: 0, ATTEND: 0, TRACK: 0, MONITOR: 0 };
         for (const r of rows) if (r.engineBand) bandTally[r.engineBand]++;
+
+        const ctxTally = { ACT: 0, ATTEND: 0, TRACK: 0, MONITOR: 0 };
+        for (const r of enriched) if (r.contextualizedBand) ctxTally[r.contextualizedBand]++;
+        const notInWorkspace = enriched.filter((r) => r.contextualizedStatus === "not-present-in-this-workspace").map((r) => r.cve);
 
         const kevRows = rows.filter((r) => r.isKev === true);
         const noEpss = rows.filter((r) => r.epssStatus === "no-data");
@@ -167,10 +218,26 @@ export function registerPriorityTools(server: McpServer, client: CveasyClient, c
 
         const caveats: string[] = [];
         caveats.push(seedNote);
-        if (cfg.trisAuthority === "unresolved") {
+        if (!tenant) {
           caveats.push(
-            "Score authority is UNRESOLVED on this install. This set reports every score path separately on purpose. Pick one, state its field name in the report, and use it consistently — do not mix paths across a chart and a table.",
+            "NO WORKSPACE IN SCOPE, so no score in this set is defensible in a client deliverable. The catalog and engine paths shown here are not contextualized to any client's environment. Re-run with `tenant` (find the slug with `tenant_list`) to attach the authoritative contextualized score.",
           );
+        } else {
+          caveats.push(UI_DIAL_CAVEAT);
+          if (notInWorkspace.length) {
+            caveats.push(
+              `${notInWorkspace.length} CVE(s) in this set have NO finding in workspace "${tenant}" (${notInWorkspace.join(", ")}). They came from the global catalog ranking, which is not workspace-scoped. They are not evidence of exposure for this client and should not appear in their deliverable.`,
+            );
+          }
+          const divergent = enriched.filter(
+            (r) => r.trisContextualizedScore_0to100 !== null && r.trisCatalogScore_0to100 !== null &&
+              Math.abs(r.trisCatalogScore_0to100 - r.trisContextualizedScore_0to100) >= 10,
+          );
+          if (divergent.length) {
+            caveats.push(
+              `${divergent.length} CVE(s) differ by 10+ points between the global catalog score and the contextualized score: ${divergent.map((r) => `${r.cve} (global ${r.trisCatalogScore_0to100} vs contextualized ${r.trisContextualizedScore_0to100})`).join("; ")}. Cite the contextualized value.`,
+            );
+          }
         }
         if (disagreeing.length) {
           caveats.push(
@@ -193,11 +260,14 @@ export function registerPriorityTools(server: McpServer, client: CveasyClient, c
             scored: rows.length,
             notScored,
             engineMode,
-            scoreAuthority: cfg.trisAuthority,
-            scoreAuthorityNote: authorityNote(cfg.trisAuthority),
+            tenant: tenant ?? null,
+            scoreAuthority: authority,
+            scoreAuthorityNote: authorityNote(authority),
             bandThresholds: BAND_THRESHOLDS,
-            rows,
+            rows: enriched,
             bandTally,
+            contextualizedBandTally: tenant ? ctxTally : null,
+            notPresentInWorkspace: tenant ? notInWorkspace : null,
             kevInSet: { count: kevRows.length, denominator: rows.length, cves: kevRows.map((r) => r.cve) },
             layerCoverage: {
               measuredLayers: measured,

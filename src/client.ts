@@ -44,6 +44,51 @@ export class CveasyClient {
     return h;
   }
 
+  /**
+   * Header set for a request scoped to one MSSP workspace.
+   *
+   * The backend resolves `X-Tenant-Id` against either the tenant UUID or its
+   * slug, then scopes every read to `tenant.slug` — the slug is what the data
+   * rows are actually tagged with. Both identifiers work through this header;
+   * see the tenancy note in the README for where the UUID does NOT work.
+   */
+  private tenantHeaders(tenant?: string, extra?: Record<string, string>): Record<string, string> {
+    const h = this.headers(extra);
+    if (tenant) h["X-Tenant-Id"] = tenant;
+    return h;
+  }
+
+  /** GET scoped to a workspace. Without `tenant` this is an ordinary GET. */
+  async getForTenant<T = Json>(path: string, tenant: string | undefined, query?: Record<string, unknown>): Promise<T> {
+    const url = this.url(path, query);
+    const res = await this.fetchWithTimeout(url, { method: "GET", headers: this.tenantHeaders(tenant) });
+    const ct = res.headers.get("content-type") ?? "";
+    const raw = await res.text();
+    if (!res.ok) {
+      let msg = raw.slice(0, 600);
+      let code: string | undefined;
+      if (ct.includes("application/json")) {
+        try {
+          const j = JSON.parse(raw) as { error?: string; code?: string; message?: string };
+          msg = j.error || j.message || msg;
+          code = j.code;
+        } catch {
+          /* keep raw */
+        }
+      }
+      throw new CveasyError(`GET ${path} → ${res.status}: ${msg}`, res.status, code, url);
+    }
+    if (raw.length === 0) return undefined as T;
+    if (ct.includes("application/json")) {
+      try {
+        return JSON.parse(raw) as T;
+      } catch (err) {
+        throw new CveasyError(`Invalid JSON from ${path}: ${String(err)}`, res.status, "bad_json", url);
+      }
+    }
+    return raw as unknown as T;
+  }
+
   private url(path: string, query?: Record<string, unknown>): string {
     const u = new URL(this.cfg.baseUrl + (path.startsWith("/") ? path : `/${path}`));
     if (query) {

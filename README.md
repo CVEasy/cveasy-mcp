@@ -49,7 +49,8 @@ All configuration is via environment variables; defaults match a stock local ins
 | `CVEASY_AUDIT_LOG` | — | Path for the JSONL tool-call audit log. Unset = stderr. |
 | `CVEASY_PINNED_MANIFEST` | — | Operator-approved tool-manifest digest (get it from `tool_manifest`). |
 | `CVEASY_PIN_MODE` | `enforce` | On pin mismatch: `enforce` withholds mutating tools, `warn` reports only, `off` disables the check. |
-| `CVEASY_TRIS_AUTHORITY` | `unresolved` | Which TRIS score path this install treats as authoritative: `catalog`, `engine-base`, or `engine-enterprise`. See *Which number is "TRIS"?* below. |
+| `CVEASY_TENANT` | — | Default workspace slug, sent as `X-Tenant-Id`. Prefer passing `tenant` per call for client work. |
+| `CVEASY_TRIS_AUTHORITY` | derived | Overrides the resolved score authority. Normally leave unset: the authority is `contextualized` when a workspace is in scope and `unresolved` otherwise. See *Which number is "TRIS"?* below. |
 
 On a normal local CVEasy install RBAC is **off** (`/api/auth/status` → `authEnabled:false`), so **no tokens are required** even for writes.
 
@@ -143,9 +144,94 @@ Getting this wrong produces a report that a client can disprove, so the schema
 now makes the distinctions unavoidable. Call **`band_reference`** once at the
 start of any report work; it returns all of the rules below as data.
 
-### Which number is "TRIS"?
+### Which number is "TRIS"? (read this before writing any client number)
 
-There are **two** score paths and they disagree:
+There are **three** score paths. Only one of them is defensible in a client
+deliverable, and it is not one of the two this server exposed before.
+
+| Field | Scope | Computed from | Defensible for a client? |
+|---|---|---|---|
+| `trisCatalogScore_0to100` | **GLOBAL** — one row per CVE for the whole install, no `tenant_id` at all | CVSS + EPSS + KEV + recency + attacker signals. **Zero asset or environment inputs** | **No.** Identical for every client |
+| `trisEngineBaseScore_0to100` / `...Enterprise...` | Single hypothetical asset | 12-layer engine, hardcoded criticality `medium`, one asset | **No.** Dead code in the UI |
+| **`trisContextualizedScore_0to100`** | **Per workspace, per finding (asset × CVE)** | The client's own `canonical_assets` and `scanner_findings` | **Yes. This is the one.** |
+
+Read the authoritative path with **`findings_prioritized`** and an explicit
+`tenant`, or pass `tenant` to `priority_set`. Find the slug with `tenant_list`.
+
+```
+findings_prioritized { tenant: "acme" }
+```
+
+#### The divergence is not cosmetic — it inverts headlines
+
+Measured live on one workspace, same CVEs, same instant:
+
+| CVE | global catalog | contextualized | band shift |
+|---|---|---|---|
+| CVE-2019-0708 | **95** | 75.2 | ACT → ATTEND |
+| CVE-2025-52691 | **95** | 68.4 | ACT → ATTEND |
+| CVE-2026-1731 | **93** | 60.2 | ACT → ATTEND |
+| CVE-2023-38408 | 72 | 46.3 | ATTEND → TRACK |
+| CVE-2016-2183 | 69 | 45.6 | ATTEND → TRACK |
+| CVE-2019-3984 | **NULL** | 30.9 | *vanishes from the ranking entirely* |
+| CVE-2019-3985 | **NULL** | 28 | *vanishes* |
+
+Across the full sample the global column said **3 ACT with 3 CVEs missing**;
+the contextualized truth was **0 ACT**. Every CVE scored *lower* once the real
+environment was considered, because the global column cannot know the assets
+are internal and low-criticality. A report built on it tells a client they have
+a fire drill they do not have.
+
+Two mechanisms drive this:
+
+- **The global column saturates.** Its formula ends in `Math.min(95, ...)`, so
+  KEV plus a high EPSS pins unrelated CVEs to exactly 95 and destroys the
+  ordering a "fix these first" list depends on.
+- **NULLs silently vanish.** The column is `NULL` wherever enrichment could not
+  score a CVE, and `NULL` rows drop out of any ranking sorted by it. The CVE is
+  not reported as unknown; it is not reported at all.
+
+#### Worse: the global ranking can be about a different client entirely
+
+Seeding `priority_set` from the global `top-risk` list on a live install
+returned five CVEs — all pinned at exactly 95 — and **not one of them existed in
+the workspace being reported on**:
+
+```
+CVE-2021-44228  catalog=95  contextualized=null  not-present-in-this-workspace
+CVE-2019-11510  catalog=95  contextualized=null  not-present-in-this-workspace
+CVE-2020-0796   catalog=95  contextualized=null  not-present-in-this-workspace
+```
+
+An agent using `cve_top_risk` to build a client deliverable would have published
+five critical findings the client does not have. `priority_set` now flags these
+under `notPresentInWorkspace` when a `tenant` is supplied.
+
+#### ⚠️ The CVE detail dial in the CVEasy UI is wrong for client work
+
+**Confirmed product bug.** The TRIS dial on the CVE detail screen renders the
+**global** score. It has no tenant scoping and is byte-identical across every
+workspace, so it contradicts the per-workspace findings column *in the same
+application*. Do not cite it in a deliverable, and do not "reconcile" a report
+against it — the report is right and the dial is wrong.
+
+#### ⚠️ Tenant identity: slug, not UUID
+
+`canonical_assets.tenant_id` and `scanner_findings.tenant_id` store the
+workspace **slug**, never the `tenants.id` UUID.
+
+Requests through this server are safe either way — the backend's tenant
+middleware resolves a UUID *or* a slug and then scopes on the slug. The hazard
+is any code querying those tables by UUID directly: it returns **zero rows**,
+which is indistinguishable from a client with no data, and is exactly how an
+agent talks itself into "falling back" to the global column. `tenant_list`
+returns both identifiers and marks the slug as the value to use.
+
+### The legacy paths, for reference
+
+These two remain exposed because they are what the backend's list endpoints
+sort by, and a report author needs to recognize them. They disagree with each
+other as well:
 
 | Field | Where it comes from | What uses it |
 |---|---|---|
@@ -159,12 +245,13 @@ returned to callers as "TRIS".
 
 Every payload now reports all available paths plus
 `trisCatalogVsEngineBaseDelta`, and warns when they diverge by 5 or more points.
-Which one your install treats as authoritative is a **configured, documented
-field** (`scoreAuthority`, set with `CVEASY_TRIS_AUTHORITY`) rather than an
-assumption baked into the code. While it is `unresolved`, cite a score by its
-full field name — never as a bare "TRIS score".
+`scoreAuthority` is resolved per call: **`contextualized` whenever a workspace
+is in scope**, and `unresolved` when one is not. It never falls back to the
+global catalog column, because that column describes no client.
+`CVEASY_TRIS_AUTHORITY` overrides this for installs with a reason to.
 
-Use **`priority_set`** to get every path paired on one row for charting.
+Use **`priority_set`** with a `tenant` to get every path paired on one row —
+including the authoritative contextualized score — for charting.
 
 ### EPSS is three different numbers
 
@@ -355,7 +442,9 @@ python3 /tmp/forge/ai-redteam/mcp-probes/mcp_probes.py \
 ### Deliverable support
 | Tool | Purpose |
 |---|---|
-| **`priority_set`** | **CVSS + EPSS + all three TRIS score paths paired on one row, ready to chart.** |
+| **`findings_prioritized`** | **AUTHORITATIVE. Per-finding contextualized TRIS for one workspace. The only client-facing score.** |
+| `tenant_list` | Workspaces on this install, with the slug to pass as `tenant`. |
+| **`priority_set`** | **CVSS + EPSS + every TRIS score path paired on one row, ready to chart. Pass `tenant` for the authoritative score.** |
 | **`band_reference`** | **Band thresholds, the three-vocabulary crosswalk, and score units. Call before stating any band.** |
 | `kev_context` | KEV counts, each with its stated denominator. |
 | `inventory_concentration` | Per-host finding concentration; explicit "no scanner data" status rather than misleading zeros. |
