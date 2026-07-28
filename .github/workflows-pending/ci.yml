@@ -1,0 +1,97 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: typecheck + tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck
+        run: bun run typecheck
+
+      - name: Unit tests
+        run: bun test
+
+  security-audit:
+    name: mcp-probes security gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # cveasy-forge/ai-redteam/mcp-probes is the security auditor published by
+      # the same shop as this server. Gating on it here means the two cannot
+      # drift apart: if this server ever advertises an unsafe-looking surface,
+      # our own tool says so before the change lands rather than after someone
+      # else runs it against us.
+      - name: Fetch mcp-probes
+        run: git clone --depth 1 https://github.com/CVEasy/cveasy-forge.git /tmp/forge
+
+      # Static mode reads only the advertised schemas and never calls a tool, so
+      # it needs no CVEasy backend. The server starts fine without one.
+      - name: Audit the advertised tool surface
+        run: |
+          python3 /tmp/forge/ai-redteam/mcp-probes/mcp_probes.py \
+            --stdio "bun run ${GITHUB_WORKSPACE}/src/index.ts" \
+            --format text
+
+      - name: Fail on any high or critical finding
+        run: |
+          python3 /tmp/forge/ai-redteam/mcp-probes/mcp_probes.py \
+            --stdio "bun run ${GITHUB_WORKSPACE}/src/index.ts" \
+            --format json --fail-on high --out /tmp/mcp-probes.json
+
+      - name: Upload the audit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mcp-probes-report
+          path: /tmp/mcp-probes.json
+          if-no-files-found: ignore
+
+  manifest:
+    name: tool manifest digest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # Surfacing the digest on every run gives reviewers the Secure MCP
+      # control (a) value to pin, and makes an unintended tool-definition change
+      # visible in the CI log of the PR that caused it.
+      - name: Print the tool manifest digest
+        run: |
+          bun run src/index.ts < /dev/null 2>&1 | grep "tool manifest digest" || true
