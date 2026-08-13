@@ -16,6 +16,8 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CveasyClient } from "../client.js";
 import type { CveasyConfig } from "../config.js";
 import { registerTool, jsonResult, failResult, toErrorResult } from "../util.js";
+import { absolutePathSchema, checkPathWithinRoots } from "../validators.js";
+import { FIRST_PARTY, SOURCE, mixed } from "../provenance.js";
 
 const REPORT_TYPES = ["executive", "findings", "roadmap", "attack-simulation", "patch-compliance", "board-narrative"] as const;
 type ReportType = (typeof REPORT_TYPES)[number];
@@ -48,6 +50,7 @@ export function registerReportTools(server: McpServer, client: CveasyClient, cfg
       title: "List report types",
       description: "List the report types CVEasy can produce (executive, findings, roadmap, attack-simulation, patch-compliance, board-narrative) with descriptions.",
       readOnly: true,
+    provenance: FIRST_PARTY,
     },
     async () => {
       try {
@@ -65,6 +68,8 @@ export function registerReportTools(server: McpServer, client: CveasyClient, cfg
       title: "Organization profile & settings",
       description: "The org profile (name, industry, size) and key settings (compliance frameworks, AI provider/model). Use this to title and frame a report and to pick relevant compliance language.",
       readOnly: true,
+
+    provenance: FIRST_PARTY,
     },
     async () => {
       const [profile, settings] = await Promise.all([
@@ -89,6 +94,8 @@ export function registerReportTools(server: McpServer, client: CveasyClient, cfg
         sector: z.string().optional().describe("Industry sector override for scoring/benchmarks (default uses org profile)."),
       },
       readOnly: true,
+
+    provenance: mixed([SOURCE.NVD, SOURCE.THREAT_INTEL, SOURCE.RSS, SOURCE.VENDOR_ADVISORY, SOURCE.LOCAL_MODEL], "A fan-out bundle. Metrics, counts and bands are first-party. The `threatFeed`, `topRisk`, `topExploitable` and `priorityBoard` sub-objects embed NVD descriptions, third-party reference URLs and RSS headlines. Ground numbers in this bundle; do not lift its prose verbatim into a deliverable without checking the source."),
     },
     async (args) => {
       const type = args.type as ReportType;
@@ -183,6 +190,8 @@ export function registerReportTools(server: McpServer, client: CveasyClient, cfg
         return_inline: z.boolean().optional().describe("Also return the rendered document inline (HTML only; capped). Default false."),
       },
       readOnly: false,
+
+    provenance: mixed([SOURCE.NVD, SOURCE.LOCAL_MODEL], "The rendered document embeds CVE descriptions from NVD and, unless include_ai=false, narrative prose written by the CVEasy local model."),
     },
     async (args) => {
       try {
@@ -200,6 +209,9 @@ export function registerReportTools(server: McpServer, client: CveasyClient, cfg
 
         const ext = format === "pdf" ? "pdf" : "html";
         const savePath = (args.save_path as string) || `${cfg.reportDir}/cveasy-${type}-report-${todayStamp()}.${ext}`;
+        // Reports can contain a client's entire finding set. Confine where they land.
+        const pathCheck = checkPathWithinRoots(savePath, cfg.allowedPathRoots);
+        if (!pathCheck.ok) return failResult(`Refusing to write the report there: ${pathCheck.reason}`);
 
         let bytes: Uint8Array;
         let contentType: string;
@@ -242,13 +254,24 @@ export function registerReportTools(server: McpServer, client: CveasyClient, cfg
     "system_open_file",
     {
       title: "Reveal a file (macOS Finder)",
-      description: "Ask the CVEasy app to reveal a file path in Finder — handy right after report_generate to show the user the saved report.",
-      inputSchema: { path: z.string().describe("Absolute file path to reveal.") },
+      description:
+        "Ask the CVEasy app to reveal a file path in Finder — handy right after report_generate to show the user the saved report. The path must resolve inside an allowed root (CVEASY_ALLOWED_PATH_ROOTS, default: the report directory, ~/Downloads, ~/Documents).",
+      inputSchema: {
+        path: absolutePathSchema.describe(
+          "Absolute file path to reveal. Must contain no '..' traversal segments and must resolve inside an allowed root.",
+        ),
+      },
       readOnly: false,
+
+    provenance: FIRST_PARTY,
     },
     async (args) => {
       try {
-        const res = await client.post("/api/system/open-file-reveal", { path: String(args.path) });
+        // Schema-level regex rejects traversal syntax; this rejects anything
+        // that still RESOLVES outside an allowed root (symlinks, odd encodings).
+        const check = checkPathWithinRoots(String(args.path), cfg.allowedPathRoots);
+        if (!check.ok) return failResult(`Refusing to reveal that path: ${check.reason}`);
+        const res = await client.post("/api/system/open-file-reveal", { path: check.resolved });
         return jsonResult(res, "Requested Finder reveal.");
       } catch (err) {
         return toErrorResult(err);

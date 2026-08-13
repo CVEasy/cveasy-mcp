@@ -1,0 +1,95 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to build (e.g. v0.2.0)"
+        required: true
+
+# Secure MCP profile, control (b): signed server identity.
+#
+# Profile §5.2 is explicit about what this does and does not buy: "Build-provenance
+# signing proves how an artifact was produced; it does not establish live mutual
+# authentication of a running server across a session." Sigstore-backed build
+# attestation is the achievable half today, and the profile marks control (b) as
+# "Extend" rather than "Adopt" for exactly that reason. A consumer can verify that
+# a released binary came from this repository and this workflow; they still cannot
+# continuously authenticate a running server mid-session.
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck and test before releasing anything
+        run: |
+          bun run typecheck
+          bun test
+
+      - name: Build the bundle and the standalone binary
+        run: |
+          bun run build
+          bun run compile
+
+      # The manifest digest is the value operators pin with CVEASY_PINNED_MANIFEST.
+      # Publishing it with the release is what makes the pin usable: you can adopt
+      # a version and its approved tool surface in one step.
+      - name: Capture the tool manifest digest
+        id: manifest
+        run: |
+          DIGEST=$(bun run src/index.ts < /dev/null 2>&1 | grep -o 'tool manifest digest: [a-f0-9]*' | awk '{print $4}' | head -1)
+          echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
+          echo "Tool manifest digest: ${DIGEST}"
+
+      - name: Attest build provenance (Sigstore)
+        uses: actions/attest-build-provenance@v1
+        with:
+          subject-path: |
+            dist/index.js
+            dist/cveasy-mcp
+
+      - name: Publish the release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/index.js
+            dist/cveasy-mcp
+          generate_release_notes: true
+          body: |
+            ## Verifying this release
+
+            Build provenance is attested with Sigstore. Verify before running:
+
+            ```bash
+            gh attestation verify dist/cveasy-mcp --repo ${{ github.repository }}
+            ```
+
+            ## Pinning the tool surface
+
+            Secure MCP profile control (a). This release advertises tool manifest digest:
+
+            ```
+            ${{ steps.manifest.outputs.digest }}
+            ```
+
+            Set `CVEASY_PINNED_MANIFEST` to that value. If a later build offers different
+            tool definitions the pin fails, mutating tools are withheld, and `tool_manifest`
+            reports which per-tool digests changed so consent can be re-sought.
+
+            Pinning detects CHANGE. It does not certify that the pinned definition was
+            ever benign — see SECURITY.md.

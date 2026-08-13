@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CveasyClient } from "../client.js";
 import { registerTool, jsonResult, toErrorResult } from "../util.js";
+import { FIRST_PARTY, SOURCE, thirdParty } from "../provenance.js";
 
 export function registerScanTools(server: McpServer, client: CveasyClient): void {
   registerTool(
@@ -17,6 +18,7 @@ export function registerScanTools(server: McpServer, client: CveasyClient): void
         offset: z.number().int().min(0).optional(),
       },
       readOnly: true,
+    provenance: FIRST_PARTY,
     },
     async (args) => {
       try {
@@ -35,6 +37,8 @@ export function registerScanTools(server: McpServer, client: CveasyClient): void
       description: "Status and progress of a single scan (running/completed/failed, progress %, finding count). Poll this to watch a scan started via bas_scan_start.",
       inputSchema: { id: z.string().describe("Scan id.") },
       readOnly: true,
+
+    provenance: FIRST_PARTY,
     },
     async (args) => {
       try {
@@ -58,6 +62,8 @@ export function registerScanTools(server: McpServer, client: CveasyClient): void
         offset: z.number().int().min(0).optional(),
       },
       readOnly: true,
+
+    provenance: thirdParty([SOURCE.BAS_EVIDENCE], "Findings carry evidence and payloads captured from scanned hosts, which is attacker-influenceable content."),
     },
     async (args) => {
       try {
@@ -79,6 +85,8 @@ export function registerScanTools(server: McpServer, client: CveasyClient): void
       title: "BAS statistics",
       description: "Aggregate BAS stats: scans run, total findings, severity breakdown, linked-CVE count.",
       readOnly: true,
+
+    provenance: FIRST_PARTY,
     },
     async () => {
       try {
@@ -96,6 +104,8 @@ export function registerScanTools(server: McpServer, client: CveasyClient): void
       title: "MITRE ATT&CK coverage",
       description: "MITRE ATT&CK coverage matrix derived from BAS runs — tactics/techniques tested and where findings landed. The backbone of the attack-simulation report.",
       readOnly: true,
+
+    provenance: FIRST_PARTY,
     },
     async () => {
       try {
