@@ -30,6 +30,47 @@ function envInt(name: string, fallback: number): number {
 /** Hosts the server may talk to unless the operator widens the allowlist. */
 export const DEFAULT_ALLOWED_HOSTS = ["127.0.0.1", "localhost", "[::1]", "::1"];
 
+/** Which MCP transport this process serves. stdio is the local default. */
+export type TransportKind = "stdio" | "http";
+
+/**
+ * Streamable HTTP transport settings — Secure MCP profile aside, these are the
+ * knobs that keep a remote deployment from becoming an open relay: bind to
+ * loopback by default, validate Origin (spec MUST), and require a bearer token
+ * before any tool runs.
+ */
+export interface HttpConfig {
+  /** Interface to bind. Default 127.0.0.1 (spec SHOULD: do not bind 0.0.0.0). */
+  host: string;
+  /** TCP port. */
+  port: number;
+  /** Path that serves the MCP endpoint. */
+  path: string;
+  /** Required `Authorization: Bearer <token>` when set. Unset = no auth. */
+  authToken?: string;
+  /**
+   * Browser Origins permitted to reach the endpoint (DNS-rebinding defense,
+   * spec MUST return 403 on an invalid Origin). Non-browser clients (Claude
+   * Code, the API connector) send no Origin and are unaffected.
+   */
+  allowedOrigins: string[];
+  /** Host header values accepted (DNS-rebinding defense). */
+  allowedHosts: string[];
+  /**
+   * Return a single application/json response instead of an SSE stream. Default
+   * true: this is a request/response tool server with no server-initiated
+   * messages, so JSON keeps the stateless per-request lifecycle clean. Both are
+   * spec-valid and accepted by Claude clients.
+   */
+  jsonResponse: boolean;
+  /**
+   * Hard cap on request body size (bytes). Bounds the in-memory JSON parse per
+   * request; size it to the largest legitimate tool payload (the `scan_import`
+   * CSV). Defaults to 16 MiB.
+   */
+  maxBodyBytes: number;
+}
+
 export interface CveasyConfig {
   /** Base URL of the running CVEasy backend (Hono server). */
   baseUrl: string;
@@ -63,6 +104,10 @@ export interface CveasyConfig {
   /** Operator-approved tool-manifest digest, if pinned. */
   pinnedManifest?: string;
   pinMode: PinMode;
+  /** Which transport to serve. */
+  transport: TransportKind;
+  /** Streamable HTTP settings (only consulted when transport === "http"). */
+  http: HttpConfig;
 }
 
 function defaultReportDir(): string {
@@ -106,6 +151,54 @@ function parsePinMode(raw: string | undefined): PinMode {
   const v = (raw ?? "").trim().toLowerCase();
   if (v === "warn" || v === "off") return v;
   return "enforce";
+}
+
+function parseTransport(raw: string | undefined): TransportKind {
+  return (raw ?? "").trim().toLowerCase() === "http" ? "http" : "stdio";
+}
+
+/**
+ * Both authority forms of a host — bare and `host:port` — with IPv6 literals
+ * bracketed as an HTTP `Host` header carries them (`[::1]:3399`, not `::1:3399`).
+ */
+function hostAuthorities(host: string, port: number): string[] {
+  const isV6Literal = host.includes(":") && !host.startsWith("[");
+  const h = isV6Literal ? `[${host}]` : host;
+  return [h, `${h}:${port}`];
+}
+
+/**
+ * Assemble the HTTP transport config. The default Host allowlist seeds both the
+ * bind address and every loopback name (v4 and v6) so a loopback deployment is
+ * closed by default without extra configuration; widen it only through the env
+ * var. The SDK matches the `Host` header against this list by exact string.
+ */
+function loadHttpConfig(): HttpConfig {
+  const host = (process.env.CVEASY_HTTP_HOST || "127.0.0.1").trim();
+  const port = envInt("CVEASY_HTTP_PORT", 3399);
+  let path = (process.env.CVEASY_HTTP_PATH || "/mcp").trim();
+  if (!path.startsWith("/")) path = `/${path}`;
+  const allowedOrigins = parseList(process.env.CVEASY_HTTP_ALLOWED_ORIGINS);
+  const allowedHosts = parseList(process.env.CVEASY_HTTP_ALLOWED_HOSTS);
+  return {
+    host,
+    port,
+    path,
+    authToken: process.env.CVEASY_HTTP_AUTH_TOKEN || undefined,
+    allowedOrigins,
+    allowedHosts: allowedHosts.length
+      ? allowedHosts
+      : [
+          ...new Set([
+            ...hostAuthorities(host, port),
+            ...hostAuthorities("localhost", port),
+            ...hostAuthorities("127.0.0.1", port),
+            ...hostAuthorities("::1", port),
+          ]),
+        ],
+    jsonResponse: envFlag("CVEASY_HTTP_JSON", true),
+    maxBodyBytes: envInt("CVEASY_HTTP_MAX_BODY_BYTES", 16 * 1024 * 1024),
+  };
 }
 
 /**
@@ -160,5 +253,7 @@ export function loadConfig(): CveasyConfig {
     auditLogPath: process.env.CVEASY_AUDIT_LOG || undefined,
     pinnedManifest: process.env.CVEASY_PINNED_MANIFEST || undefined,
     pinMode: parsePinMode(process.env.CVEASY_PIN_MODE),
+    transport: parseTransport(process.env.CVEASY_TRANSPORT),
+    http: loadHttpConfig(),
   };
 }

@@ -1,0 +1,21 @@
+version: 2
+updates:
+  # Runtime + dev dependencies (bun / npm registry).
+  - package-ecosystem: npm
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      # One PR for the MCP SDK + zod, since they move together.
+      mcp:
+        patterns:
+          - "@modelcontextprotocol/*"
+          - "zod"
+
+  # Keep the pinned GitHub Actions SHAs current once the workflows are active.
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5

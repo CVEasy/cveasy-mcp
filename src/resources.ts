@@ -29,7 +29,7 @@ export function registerResources(server: McpServer, client: CveasyClient): void
   server.registerResource(
     "posture-status",
     "cveasy://posture/status",
-    { title: "CVEasy status", description: "Backend, AI engine, Ollama and BASzy service status.", mimeType: "application/json" },
+    { title: "CVEasy status", description: "Backend, AI engine, local AI runtime and BASzy service status.", mimeType: "application/json" },
     async (uri) => jsonContents(uri, await client.get("/api/status")),
   );
 

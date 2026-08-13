@@ -14,9 +14,9 @@ jobs:
     name: typecheck + tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: latest
 
@@ -33,13 +33,13 @@ jobs:
     name: mcp-probes security gate
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: latest
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
 
@@ -52,7 +52,7 @@ jobs:
       # our own tool says so before the change lands rather than after someone
       # else runs it against us.
       - name: Fetch mcp-probes
-        run: git clone --depth 1 https://github.com/CVEasy/cveasy-forge.git /tmp/forge
+        run: git clone --filter=blob:none --no-checkout https://github.com/CVEasy/cveasy-forge.git /tmp/forge && git -C /tmp/forge checkout 72550f0160f38fbb48d439d075862c8b7a8ab95d
 
       # Static mode reads only the advertised schemas and never calls a tool, so
       # it needs no CVEasy backend. The server starts fine without one.
@@ -70,7 +70,7 @@ jobs:
 
       - name: Upload the audit report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: mcp-probes-report
           path: /tmp/mcp-probes.json
@@ -80,9 +80,9 @@ jobs:
     name: tool manifest digest
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: latest
 

@@ -26,7 +26,7 @@ git push
 
 | Job | What it enforces |
 |---|---|
-| `build` | `bun run typecheck` and `bun test` (54 tests) |
+| `build` | `bun run typecheck` and `bun test` (61 tests) |
 | `security-audit` | Clones `CVEasy/cveasy-forge` and runs `mcp-probes` against this server's advertised tool surface with `--fail-on high`. Any high or critical finding fails the build. Static mode reads only the advertised schemas, so no CVEasy backend is required. |
 | `manifest` | Prints the tool manifest digest, so an unintended tool-definition change is visible in the CI log of the PR that caused it (Secure MCP control (a)). |
 
