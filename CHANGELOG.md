@@ -7,6 +7,12 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-08-13
+
+First tagged release. CI and the release workflow are active; the release
+binary carries a Sigstore build attestation (`gh attestation verify`), `main`
+is protected against force-push and deletion, and Dependabot is enabled.
+
 ### Added — stateless Streamable HTTP transport
 
 Brought the server up to the current MCP transport standard. It now serves two
@@ -53,9 +59,10 @@ tool surface is identical and deterministic across every stateless request.
 - Fixed the release workflow's `workflow_dispatch` path to check out the named
   tag instead of default-branch HEAD.
 - `.gitignore` now covers `.env*` and `*.jsonl` (audit logs).
-- Softened docs that described CI / build-attestation in the present tense: both
-  workflows are ready but parked pending the account's `workflow` OAuth scope,
-  and no release has been cut, so the claims now state that plainly.
+- Activated the CI and release workflows (moved out of `.github/workflows-pending/`)
+  and cut this first Sigstore-attested release; enabled branch protection on
+  `main` (force-push and deletion blocked) and Dependabot security updates. The
+  docs now describe these controls as live because they are.
 - Dropped "Ollama" from the public tool/resource/README text (local inference
   runtime not named).
 
@@ -271,7 +278,7 @@ tool's own documented `--fail-on high` CI gate. Now **68/100 with 0 critical and
 ### Added — repository hygiene
 
 - Test suite (`bun test`) — 53 tests, previously zero.
-- CI (`.github/workflows-pending/ci.yml`): typecheck, tests, and the mcp-probes gate.
+- CI (`.github/workflows/ci.yml`): typecheck, tests, and the mcp-probes gate.
 - Release workflow with Sigstore build attestation.
 - This changelog, and `CONTRIBUTING.md`.
 - README corrected: it advertised "Tools (50)" when there were 53; there are now

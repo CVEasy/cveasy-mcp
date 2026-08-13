@@ -26,6 +26,13 @@ bun run smoke      # spins up the server and exercises it against your live back
 
 `bun run smoke` should print `SMOKE TEST PASSED` if the CVEasy AI app is running (backend on `:3001`).
 
+Or grab the standalone binary from a [release](https://github.com/CVEasy/cveasy-mcp/releases) — it carries a Sigstore build attestation, so verify it before running:
+
+```bash
+gh release download v0.1.0 --repo CVEasy/cveasy-mcp --pattern cveasy-mcp
+gh attestation verify cveasy-mcp --repo CVEasy/cveasy-mcp   # confirms it was built by this repo's release workflow
+```
+
 Then wire it into a client (below) and ask: *"Use CVEasy to draft an executive risk summary for Acme Corp."*
 
 > Requires the CVEasy AI desktop app (or `bun run backend/src/index.ts`) running so the backend answers on `:3001`. The server starts fine without it and every tool simply returns a clear "backend not reachable" error until it's up.
@@ -363,7 +370,7 @@ called solved" — this is that reference implementation.
 | Control | Status here |
 |---|---|
 | **(a)** Signed, version-pinned tool manifests | `tool_manifest` + `CVEASY_PINNED_MANIFEST`. On mismatch, mutating tools are withheld. |
-| **(b)** Signed server identity | Release workflow attaches Sigstore build attestation to release artifacts (activates on first tagged release). Build provenance, not live mutual auth. |
+| **(b)** Signed server identity | Sigstore build attestation on every release artifact — `gh attestation verify cveasy-mcp --repo CVEasy/cveasy-mcp`. Build provenance, not live mutual auth. |
 | **(c)** Per-result provenance tags | `_provenance` on every JSON result. Asserted, not cryptographically signed. |
 | **(d)** Data/instruction separation | Partial, and honestly so — see below. |
 | **(e)** Egress and secret isolation | Tokens never enter a result; `CVEASY_ALLOWED_HOSTS` bounds where they can be sent. |
@@ -414,11 +421,10 @@ certify that the pinned definition was ever benign.
 
 ### Continuous self-audit
 
-The CI workflow gates `cveasy-mcp` against
+`.github/workflows/ci.yml` gates `cveasy-mcp` against
 [`cveasy-forge/ai-redteam/mcp-probes`](https://github.com/CVEasy/cveasy-forge),
-the MCP security auditor published by the same shop — any high or critical
-finding fails the build. The workflow lives in `.github/workflows-pending/`
-today and activates once moved to `.github/workflows/`.
+the MCP security auditor published by the same shop, on every push and pull
+request — any high or critical finding fails the build. Run it yourself:
 
 ```bash
 python3 /tmp/forge/ai-redteam/mcp-probes/mcp_probes.py \
@@ -427,7 +433,7 @@ python3 /tmp/forge/ai-redteam/mcp-probes/mcp_probes.py \
 
 ---
 
-## Tools (59)
+## Tools (61)
 
 ### Posture & metrics
 | Tool | Purpose |
@@ -450,6 +456,7 @@ python3 /tmp/forge/ai-redteam/mcp-probes/mcp_probes.py \
 | `cve_recent` | Most recently published/ingested CVEs. |
 | `cve_attack_chain` | Kill-chain steps + narrative for a CVE. |
 | `cve_remediation` | Generate/fetch remediation guidance (write — caches result). |
+| `cve_tris_score` | TRIS 12-layer score for one CVE (unit-suffixed score paths). |
 
 ### Inventory & assets
 | Tool | Purpose |
@@ -502,6 +509,7 @@ python3 /tmp/forge/ai-redteam/mcp-probes/mcp_probes.py \
 | **`findings_prioritized`** | **AUTHORITATIVE. Per-finding contextualized TRIS for one workspace. The only client-facing score.** |
 | `tenant_list` | Workspaces on this install, with the slug to pass as `tenant`. |
 | **`priority_set`** | **CVSS + EPSS + every TRIS score path paired on one row, ready to chart. Pass `tenant` for the authoritative score.** |
+| `tris_snapshot` | TRIS priority snapshot across a set of CVEs (bands + tally). |
 | **`band_reference`** | **Band thresholds, the three-vocabulary crosswalk, and score units. Call before stating any band.** |
 | `kev_context` | KEV counts, each with its stated denominator. |
 | `inventory_concentration` | Per-host finding concentration; explicit "no scanner data" status rather than misleading zeros. |
@@ -515,6 +523,7 @@ python3 /tmp/forge/ai-redteam/mcp-probes/mcp_probes.py \
 | `triage_update` / `triage_delete` | Update state/owner/notes, or remove. |
 | `risk_accept` / `risk_approve` | File / approve a risk acceptance. |
 | `business_context_set` | Attach asset-criticality / data-classification / impact to a CVE. |
+| `scan_import` | Import scan findings into the estate (mutates the shared estate — isolated per-client instances only). |
 | `enrich_cve` / `enrich_batch` | Refresh EPSS/KEV/TRIS scoring. |
 | `bas_scan_start` | Launch a BAS scan (target must be within an active authorization scope). |
 | `bas_validate_cve` | Targeted scan to confirm a CVE's exploitability. |
