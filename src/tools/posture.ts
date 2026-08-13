@@ -13,7 +13,7 @@ export function registerPostureTools(server: McpServer, client: CveasyClient): v
     {
       title: "Health & connectivity",
       description:
-        "Check that the CVEasy backend is reachable and report the AI engine, Ollama, and BASzy service status. Call this first if other tools fail.",
+        "Check that the CVEasy backend is reachable and report the AI engine, local AI runtime, and BASzy service status. Call this first if other tools fail.",
       readOnly: true,
     provenance: FIRST_PARTY,
     },

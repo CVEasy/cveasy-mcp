@@ -7,6 +7,58 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Added — stateless Streamable HTTP transport
+
+Brought the server up to the current MCP transport standard. It now serves two
+transports from one tool surface (`src/server.ts` factory):
+
+- **stdio** (default, unchanged) for local use.
+- **Streamable HTTP** (`CVEASY_TRANSPORT=http`) for remote deployment, built on
+  the SDK's `WebStandardStreamableHTTPServerTransport` (fetch-native, runs on
+  `Bun.serve` with no Node shim). It is **stateless**: `sessionIdGenerator`
+  undefined, a fresh server built and torn down per request, nothing shared
+  between requests — so the endpoint scales horizontally with no session
+  affinity, matching where the MCP spec is heading.
+
+Security gates on every HTTP request: loopback bind by default; `POST`-only
+(`GET`/`DELETE` → 405); Origin validation (disallowed browser Origin → 403, spec
+MUST); `Host`-header / DNS-rebinding validation; optional bearer auth (→ 401),
+checked before any server is built. `GET /health` for liveness. New env:
+`CVEASY_TRANSPORT`, `CVEASY_HTTP_HOST`/`PORT`/`PATH`, `CVEASY_HTTP_AUTH_TOKEN`,
+`CVEASY_HTTP_ALLOWED_ORIGINS`/`ALLOWED_HOSTS`, `CVEASY_HTTP_JSON`.
+
+The manifest pin (Secure MCP control (a)) is evaluated **once at startup** and
+its withhold-writes decision is threaded through the per-request factory, so the
+tool surface is identical and deterministic across every stateless request.
+
+### Changed
+
+- Upgraded `@modelcontextprotocol/sdk` `^1.12.0` → `^1.30.0`.
+- Tool annotations are now accurate on the wire: `idempotentHint` (true for
+  reads) and `openWorldHint` set per tool — the four no-backend tools
+  (`band_reference`, `tool_manifest`, `report_template_guide`, `report_render`)
+  are marked closed-world instead of the previous blanket `openWorldHint: true`.
+- The registration context is resolved per server (not a module global) so
+  concurrent per-request builds under HTTP cannot cross-wire their manifest
+  collectors or audit identity.
+
+### Security — public-repo hardening
+
+- Removed a literal NUL byte from `src/secure-mcp.test.ts` that made git treat
+  the security test as **binary**, hiding its diffs from review — a tamper-review
+  gap in the one file that must stay reviewable. Replaced with a `\u0000` escape;
+  behavior identical.
+- Pinned every GitHub Action to a full commit SHA, and pinned the `cveasy-forge`
+  clone in CI to a commit (was `--depth 1` at floating HEAD).
+- Fixed the release workflow's `workflow_dispatch` path to check out the named
+  tag instead of default-branch HEAD.
+- `.gitignore` now covers `.env*` and `*.jsonl` (audit logs).
+- Softened docs that described CI / build-attestation in the present tense: both
+  workflows are ready but parked pending the account's `workflow` OAuth scope,
+  and no release has been cut, so the claims now state that plainly.
+- Dropped "Ollama" from the public tool/resource/README text (local inference
+  runtime not named).
+
 ### Fixed — the client-facing score was not exposed at all
 
 **The biggest finding in this PR.** There are three TRIS score paths, and the

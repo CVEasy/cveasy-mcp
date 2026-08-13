@@ -74,6 +74,7 @@ export function registerRenderTools(server: McpServer, cfg: CveasyConfig): void 
         return_inline: z.boolean().optional().describe("Also return the HTML inline (capped). Default false."),
       },
       readOnly: false,
+      openWorld: false,
     provenance: FIRST_PARTY,
     },
     async (args) => {
@@ -133,6 +134,7 @@ export function registerRenderTools(server: McpServer, cfg: CveasyConfig): void 
       title: "Report template structure guide",
       description: "Return the recommended section skeleton for each report type — the headings/tables/KPIs report_render expects. Call this if unsure how to structure a report before writing it.",
       readOnly: true,
+      openWorld: false,
       inputSchema: { type: z.enum(RENDER_TYPES).optional().describe("Limit to one type; omit for all.") },
     provenance: FIRST_PARTY,
     },

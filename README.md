@@ -5,10 +5,11 @@ A [Model Context Protocol](https://modelcontextprotocol.io) server that exposes 
 Its purpose is to **refine report-making**. Today CVEasy fills report narrative sections with the bundled *local* model using only aggregate numbers, which keeps prose thin and occasionally wrong. This server flips that: it lets a far more capable model (Claude) pull the **real, structured data** behind any report and draft or critique the prose grounded in actual figures — then render the final HTML/PDF through the same backend.
 
 ```
-┌────────────────────┐   stdio (JSON-RPC)   ┌──────────────────┐   HTTP :3001   ┌─────────────────────┐
-│ Claude Desktop /    │ ───────────────────▶ │    cveasy-mcp     │ ─────────────▶ │ CVEasy AI backend   │
-│ Claude Code (LLM)   │ ◀─────────────────── │  (this package)   │ ◀───────────── │ (Hono, SQLite, AI)  │
-└────────────────────┘   tools/prompts/res   └──────────────────┘   /api/*        └─────────────────────┘
+┌────────────────────┐  stdio or stateless  ┌──────────────────┐   HTTP :3001   ┌─────────────────────┐
+│ Claude Desktop /    │  Streamable HTTP     │    cveasy-mcp     │ ─────────────▶ │ CVEasy AI backend   │
+│ Code / API connector│ ───────────────────▶ │  (this package)   │ ◀───────────── │ (Hono, SQLite, AI)  │
+│ (LLM)               │ ◀─────────────────── │                   │   /api/*        └─────────────────────┘
+└────────────────────┘   tools/prompts/res   └──────────────────┘
 ```
 
 The server is a **thin client over the CVEasy REST API** — it never touches the database directly. That avoids lock contention with the running desktop app, reuses the backend's scoring/dedup logic, and survives schema changes.
@@ -51,6 +52,15 @@ All configuration is via environment variables; defaults match a stock local ins
 | `CVEASY_PIN_MODE` | `enforce` | On pin mismatch: `enforce` withholds mutating tools, `warn` reports only, `off` disables the check. |
 | `CVEASY_TENANT` | — | Default workspace slug, sent as `X-Tenant-Id`. Prefer passing `tenant` per call for client work. |
 | `CVEASY_TRIS_AUTHORITY` | derived | Overrides the resolved score authority. Normally leave unset: the authority is `contextualized` when a workspace is in scope and `unresolved` otherwise. See *Which number is "TRIS"?* below. |
+| `CVEASY_TRANSPORT` | `stdio` | `stdio` (local, default) or `http` (stateless Streamable HTTP — see *Remote / HTTP transport* below). |
+| `CVEASY_HTTP_HOST` | `127.0.0.1` | HTTP bind address. Loopback by default; set a routable host only behind auth. |
+| `CVEASY_HTTP_PORT` | `3399` | HTTP port. |
+| `CVEASY_HTTP_PATH` | `/mcp` | Path serving the MCP endpoint. `GET /health` is always available for liveness. |
+| `CVEASY_HTTP_AUTH_TOKEN` | — | When set, every request must send `Authorization: Bearer <token>`. **Required before exposing a non-loopback bind.** |
+| `CVEASY_HTTP_ALLOWED_ORIGINS` | — | Comma-separated browser Origins allowed (DNS-rebinding defense). Unset = **all** browser Origins are refused (403); native clients send no Origin and are unaffected. |
+| `CVEASY_HTTP_ALLOWED_HOSTS` | bind host + loopback | Comma-separated `Host` header values accepted. Set this when binding a public hostname. |
+| `CVEASY_HTTP_JSON` | `1` | `1` returns one `application/json` response per request; `0` streams SSE. Both are spec-valid. |
+| `CVEASY_HTTP_MAX_BODY_BYTES` | `16777216` | Hard cap on request body size (16 MiB default). Oversized requests get a `413`. Size to your largest `scan_import` payload. |
 
 On a normal local CVEasy install RBAC is **off** (`/api/auth/status` → `authEnabled:false`), so **no tokens are required** even for writes.
 
@@ -103,6 +113,52 @@ Or commit a project-scoped `.mcp.json` so the team shares it:
 bun run compile          # → dist/cveasy-mcp (self-contained)
 # then point the client's "command" at the absolute path of dist/cveasy-mcp with no args
 ```
+
+### Remote / HTTP transport (stateless Streamable HTTP)
+
+For a remote deployment — or any client that speaks HTTP rather than spawning a
+local process — run the server on the **stateless Streamable HTTP** transport.
+Each request builds a fresh server and is torn down when the response finishes;
+there is no session id and no state shared between requests, so the endpoint
+scales horizontally with no stickiness.
+
+```bash
+CVEASY_TRANSPORT=http \
+CVEASY_HTTP_PORT=3399 \
+CVEASY_HTTP_AUTH_TOKEN="$(openssl rand -hex 32)" \
+bun run src/index.ts
+# → POST http://127.0.0.1:3399/mcp   (GET /health for liveness)
+```
+
+Point Claude Code at it:
+
+```bash
+claude mcp add --transport http cveasy http://127.0.0.1:3399/mcp \
+  --header "Authorization: Bearer <your-token>"
+```
+
+The same URL works as a **Claude API MCP connector** (`mcp_servers`) or a
+claude.ai custom connector, provided it is reachable over HTTPS. Both require the
+tool `title` + `readOnlyHint`/`destructiveHint` annotations this server sets on
+every tool.
+
+**Before exposing it beyond loopback:**
+
+- Set `CVEASY_HTTP_AUTH_TOKEN` — without it, anyone who can reach the port can
+  call every tool. The server logs a warning if you bind a non-loopback host
+  with no token.
+- Terminate TLS in front of it (reverse proxy / load balancer). The transport
+  speaks plain HTTP; the Claude connector and browsers require HTTPS.
+- Set `CVEASY_HTTP_ALLOWED_HOSTS` to your public hostname, and
+  `CVEASY_HTTP_ALLOWED_ORIGINS` only if a browser client needs it.
+- `report_render` / `report_generate` write files to the **server's** disk (path-
+  guarded by `CVEASY_ALLOWED_PATH_ROOTS`). That is designed for local/stdio use;
+  on a shared remote host, disable writes (`CVEASY_ALLOW_WRITES=0`) or scope the
+  path roots deliberately.
+
+Security gates enforced on every HTTP request: `POST`-only (`GET`/`DELETE` → 405),
+Origin validation (disallowed browser Origin → 403), `Host`-header /
+DNS-rebinding validation, and bearer auth (→ 401) when a token is set.
 
 ---
 
@@ -307,7 +363,7 @@ called solved" — this is that reference implementation.
 | Control | Status here |
 |---|---|
 | **(a)** Signed, version-pinned tool manifests | `tool_manifest` + `CVEASY_PINNED_MANIFEST`. On mismatch, mutating tools are withheld. |
-| **(b)** Signed server identity | Sigstore build attestation on release artifacts. Build provenance, not live mutual auth. |
+| **(b)** Signed server identity | Release workflow attaches Sigstore build attestation to release artifacts (activates on first tagged release). Build provenance, not live mutual auth. |
 | **(c)** Per-result provenance tags | `_provenance` on every JSON result. Asserted, not cryptographically signed. |
 | **(d)** Data/instruction separation | Partial, and honestly so — see below. |
 | **(e)** Egress and secret isolation | Tokens never enter a result; `CVEASY_ALLOWED_HOSTS` bounds where they can be sent. |
@@ -358,10 +414,11 @@ certify that the pinned definition was ever benign.
 
 ### Continuous self-audit
 
-`cveasy-mcp` is gated in CI against
+The CI workflow gates `cveasy-mcp` against
 [`cveasy-forge/ai-redteam/mcp-probes`](https://github.com/CVEasy/cveasy-forge),
-the MCP security auditor published by the same shop. Any high or critical
-finding fails the build.
+the MCP security auditor published by the same shop — any high or critical
+finding fails the build. The workflow lives in `.github/workflows-pending/`
+today and activates once moved to `.github/workflows/`.
 
 ```bash
 python3 /tmp/forge/ai-redteam/mcp-probes/mcp_probes.py \
@@ -375,7 +432,7 @@ python3 /tmp/forge/ai-redteam/mcp-probes/mcp_probes.py \
 ### Posture & metrics
 | Tool | Purpose |
 |---|---|
-| `posture_health` | Backend reachability + AI/Ollama/BASzy status. **Call first if things fail.** |
+| `posture_health` | Backend reachability + AI runtime / BASzy status. **Call first if things fail.** |
 | `posture_stats` | Global counts (CVEs, assets, scans). |
 | `posture_metrics_summary` | Headline risk metrics + band distribution — best source of grounded numbers. |
 | `posture_metrics_dashboard` | Full Command Center metric bundle. |

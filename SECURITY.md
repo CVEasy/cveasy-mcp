@@ -17,9 +17,13 @@ Summary of what is and is not delivered, so nothing here is overclaimed:
   `CVEASY_PINNED_MANIFEST`). Detects a changed tool definition and withholds
   mutating tools until consent is re-sought. It proves *stability*, not
   *benignity*: a tool poisoned at authoring time is pinned and still malicious.
-- **(b) Signed server identity** — release artifacts carry Sigstore build
-  provenance (`gh attestation verify`). This is build-time provenance, not live
-  mutual authentication of a running server across a session.
+- **(b) Signed server identity** — the release workflow attaches Sigstore build
+  provenance to release artifacts, verifiable with `gh attestation verify` once a
+  release is cut. This is build-time provenance, not live mutual authentication
+  of a running server across a session. **Status:** the workflow is ready in
+  `.github/workflows-pending/release.yml`; no release has been published yet, so
+  there is nothing to verify until the first tagged release (see
+  `.github/workflows-pending/README.md`).
 - **(c) Per-result provenance** — implemented. Every JSON result carries a
   `_provenance` envelope declaring first-party / third-party / mixed origin and
   the named upstreams. The envelope is **asserted by the server, not
@@ -42,12 +46,15 @@ Summary of what is and is not delivered, so nothing here is overclaimed:
 
 ## Continuous self-audit
 
-The advertised tool surface is gated in CI against
+The CI workflow gates the advertised tool surface against
 [`mcp-probes`](https://github.com/CVEasy/cveasy-forge) with `--fail-on high`.
-Current posture: **68/100, 0 critical, 0 high, 4 medium**. The remaining medium
-findings are structural — parameters legitimately named `q`, `path` and `target`
-are always flagged by shape — and each is constrained in the advertised JSON
-Schema and validated server-side.
+Last recorded posture: **68/100, 0 critical, 0 high, 4 medium**. The remaining
+medium findings are structural — parameters legitimately named `q`, `path` and
+`target` are always flagged by shape — and each is constrained in the advertised
+JSON Schema and validated server-side. **Status:** the workflow is ready in
+`.github/workflows-pending/ci.yml` and activates once moved to
+`.github/workflows/` (blocked only on the account's `workflow` OAuth scope — see
+`.github/workflows-pending/README.md`).
 
 ## Running it safely
 

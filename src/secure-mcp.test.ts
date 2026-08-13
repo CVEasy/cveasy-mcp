@@ -358,7 +358,7 @@ describe("MCP-201: injection-shaped parameters are constrained", () => {
   test("search terms are bounded and reject control characters", () => {
     expect(searchTermSchema.safeParse("apache log4j").success).toBe(true);
     expect(searchTermSchema.safeParse("a\nb").success).toBe(false);
-    expect(searchTermSchema.safeParse("a b").success).toBe(false);
+    expect(searchTermSchema.safeParse("a\u0000b").success).toBe(false);
     expect(searchTermSchema.safeParse("x".repeat(300)).success).toBe(false);
   });
 });

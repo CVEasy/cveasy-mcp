@@ -88,6 +88,19 @@ export interface ToolConfig<Shape extends ZodRawShape> {
   readOnly?: boolean;
   destructive?: boolean;
   /**
+   * `idempotentHint` — repeating the call with the same arguments has no
+   * additional effect. Advisory. Defaults to true for read-only tools (a GET is
+   * idempotent) and false otherwise; set explicitly to override.
+   */
+  idempotent?: boolean;
+  /**
+   * `openWorldHint` — the tool reaches entities outside this server. Advisory.
+   * Defaults to true, because most tools proxy a backend that itself enriches
+   * from NVD/EPSS/KEV. Set false for the handful that make no backend request
+   * (band_reference, tool_manifest, the static report_* reference tools).
+   */
+  openWorld?: boolean;
+  /**
    * Provenance declaration — Secure MCP control (c). Required, so that adding a
    * tool forces an explicit decision about whether it relays open-world content.
    */
@@ -105,15 +118,39 @@ export interface RegistrationContext {
   manifestEntries: ManifestToolEntry[];
 }
 
-let ctx: RegistrationContext | null = null;
+/**
+ * The registration context is resolved PER SERVER, not from a single module
+ * global. A stateless HTTP transport builds a fresh McpServer for every request
+ * and several can be under construction concurrently, so a shared global would
+ * cross-wire their manifest collectors and audit identity. Each server binds its
+ * own context here; `registerTool` looks it up by server and the resulting
+ * handler captures it by closure, so nothing is read from shared mutable state
+ * at invocation time.
+ *
+ * A process-global fallback is retained for the single-server stdio path and for
+ * unit tests that call `instrumentHandler` / `setRegistrationContext` directly
+ * without standing up a server.
+ */
+const serverContexts = new WeakMap<McpServer, RegistrationContext>();
+let globalCtx: RegistrationContext | null = null;
 
 export function setRegistrationContext(c: RegistrationContext): void {
-  ctx = c;
+  globalCtx = c;
 }
 
-/** Test seam: read back the active context. */
+/** Bind a context to one server build (used by the per-request HTTP factory). */
+export function bindServerContext(server: McpServer, c: RegistrationContext): void {
+  serverContexts.set(server, c);
+}
+
+/** Resolve the context for a server: its own binding, else the global fallback. */
+function contextFor(server: McpServer): RegistrationContext | null {
+  return serverContexts.get(server) ?? globalCtx;
+}
+
+/** Test seam: read back the active global context. */
 export function getRegistrationContext(): RegistrationContext | null {
-  return ctx;
+  return globalCtx;
 }
 
 export function manifestEntryFor<Shape extends ZodRawShape>(
@@ -157,6 +194,7 @@ export function instrumentHandler<Shape extends ZodRawShape>(
   name: string,
   config: ToolConfig<Shape>,
   handler: (args: Record<string, unknown>) => Promise<ToolResult> | ToolResult,
+  boundCtx?: RegistrationContext | null,
 ): (rawArgs: unknown) => Promise<ToolResult> {
   // Only DECLARED parameters are ever auditable. When a tool has no input
   // schema the SDK hands the handler its internal `extra` object (transport
@@ -165,6 +203,9 @@ export function instrumentHandler<Shape extends ZodRawShape>(
   const declared = new Set(Object.keys(config.inputSchema ?? {}));
 
   return async (rawArgs: unknown): Promise<ToolResult> => {
+    // Captured at registration for the per-request HTTP factory; falls back to
+    // the process global for the stdio path and for direct unit-test callers.
+    const ctx = boundCtx ?? globalCtx;
     const args = (rawArgs ?? {}) as Record<string, unknown>;
     const auditable: Record<string, unknown> = {};
     for (const k of Object.keys(args)) if (declared.has(k)) auditable[k] = args[k];
@@ -227,8 +268,10 @@ export function registerTool<Shape extends ZodRawShape>(
   config: ToolConfig<Shape>,
   handler: (args: Record<string, unknown>) => Promise<ToolResult> | ToolResult,
 ): void {
+  const ctx = contextFor(server);
   if (ctx) ctx.manifestEntries.push(manifestEntryFor(name, config));
 
+  const readOnly = config.readOnly ?? false;
   server.registerTool(
     name,
     {
@@ -237,14 +280,19 @@ export function registerTool<Shape extends ZodRawShape>(
       inputSchema: config.inputSchema,
       annotations: {
         title: config.title,
-        readOnlyHint: config.readOnly ?? false,
+        readOnlyHint: readOnly,
         destructiveHint: config.destructive ?? false,
-        openWorldHint: true,
+        // A read is idempotent unless the tool says otherwise; a write defaults
+        // to non-idempotent. Overridable per tool.
+        idempotentHint: config.idempotent ?? readOnly,
+        // Most tools reach the open world through the backend's enrichment; the
+        // static reference tools set this false.
+        openWorldHint: config.openWorld ?? true,
       },
     },
     // The SDK passes (args, extra); we only need args. Cast is safe — the SDK has
     // already validated args against inputSchema before calling us.
-    instrumentHandler(name, config, handler) as never,
+    instrumentHandler(name, config, handler, ctx) as never,
   );
 }
 

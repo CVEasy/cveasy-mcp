@@ -32,6 +32,7 @@ export function registerReferenceTools(
       description:
         "The published rules behind every band and every number this server states, so a client can independently re-derive them. Returns the TRIS action-band thresholds (ACT >= 80, ATTEND 60-79, TRACK 35-59, MONITOR < 35), the crosswalk between the THREE banding vocabularies that are live simultaneously (TRIS action bands, the Priority Board's P0-P3, and NVD CVSS severity labels) including the exact Priority Board scoring formula, the EPSS unit definitions, and which TRIS score path this install treats as authoritative. Call this before putting any band or score in a deliverable. Makes no backend request.",
       readOnly: true,
+      openWorld: false,
       provenance: FIRST_PARTY,
     },
     () =>
@@ -150,6 +151,7 @@ export function registerReferenceTools(
       description:
         "The canonical manifest of every tool this server advertises — name, title, description, parameter shape, safety annotations, and declared data origin — with a SHA-256 digest per tool and one over the whole manifest. Pin `manifestDigest` via CVEASY_PINNED_MANIFEST; if the server later offers different definitions the pin fails, mutating tools are withheld by default, and this tool shows which per-tool digests changed so consent can be re-sought. Descriptions are inside the digest deliberately: a poisoned tool description is an attack carried entirely in text. Pinning detects CHANGE; it does not certify that the pinned definition was ever benign. Makes no backend request.",
       readOnly: true,
+      openWorld: false,
       provenance: FIRST_PARTY,
     },
     () => {
